@@ -38,16 +38,17 @@ GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo"
 
 
-def _callback_uri(request: Request) -> str:
-    """Build the OAuth callback URI from the incoming request.
+def _callback_uri(request: Request, settings: Settings) -> str:
+    """Build the OAuth callback URI.
 
-    In production behind a reverse proxy the scheme may be HTTP even though the
-    public address is HTTPS. The ``X-Forwarded-Proto`` header, when present,
-    is preferred so the redirect URI matches what was registered in the Google
-    console.
+    In production the frontend (e.g. Vercel) proxies ``/api`` requests to the
+    backend (e.g. Render).  Google must redirect the browser back through the
+    proxy so the state cookie — set on the frontend origin — travels with the
+    request.  ``google_oauth_frontend_url`` is therefore the authority for the
+    callback, not the backend's own host.
     """
-    scheme = request.headers.get("x-forwarded-proto", request.url.scheme)
-    return f"{scheme}://{request.url.netloc}/api/v1/auth/google/callback"
+    frontend = settings.google_oauth_frontend_url.rstrip("/")
+    return f"{frontend}/api/v1/auth/google/callback"
 
 
 def _require_google_configured(settings: Settings) -> None:
@@ -68,7 +69,7 @@ def google_login(request: Request, settings: SettingsDep) -> RedirectResponse:
     state = secrets.token_urlsafe(32)
     params = {
         "client_id": settings.google_client_id,
-        "redirect_uri": _callback_uri(request),
+        "redirect_uri": _callback_uri(request, settings),
         "response_type": "code",
         "scope": "openid email profile",
         "access_type": "online",
@@ -84,7 +85,7 @@ def google_login(request: Request, settings: SettingsDep) -> RedirectResponse:
         key="cs_oauth_state",
         value=hashlib.sha256(state.encode()).hexdigest(),
         max_age=600,
-        path="/api/v1/auth/google/callback",
+        path="/",
         httponly=True,
         samesite="lax",
         secure=is_secure,
@@ -125,7 +126,7 @@ def google_callback(
         return RedirectResponse(url=f"{login_url}?error=google_state_mismatch")
 
     try:
-        token_data = _exchange_code(settings, code, _callback_uri(request))
+        token_data = _exchange_code(settings, code, _callback_uri(request, settings))
         userinfo = _fetch_userinfo(token_data["access_token"])
     except Exception:
         logger.exception("google_oauth_exchange_failed", extra={"stage": "auth"})
@@ -154,7 +155,7 @@ def google_callback(
     set_session_cookie(response, settings, token)
     response.delete_cookie(
         key="cs_oauth_state",
-        path="/api/v1/auth/google/callback",
+        path="/",
     )
     return response
 
