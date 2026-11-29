@@ -77,7 +77,9 @@ class User(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     # Stored lowercased and trimmed; the unique index is the case-insensitive guard.
     email: Mapped[str] = mapped_column(String(254), nullable=False)
-    password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
+    # Nullable for Google-only accounts that have never set a password.
+    password_hash: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    google_id: Mapped[str | None] = mapped_column(String(128), nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

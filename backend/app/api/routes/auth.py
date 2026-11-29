@@ -83,9 +83,11 @@ def auth_status(session: SessionDep, settings: SettingsDep) -> AuthStatusRespons
     that the answer depends on `AUTH_ALLOW_REGISTRATION`.
     """
     users = count_users(session)
+    google_enabled = bool(settings.google_client_id and settings.google_client_secret)
     return AuthStatusResponse(
         users=users,
         registration_open=users == 0 or settings.auth_allow_registration,
+        google_enabled=google_enabled,
     )
 
 

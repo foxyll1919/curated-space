@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     # Set true once the app is served over HTTPS; a session cookie must never
     # travel in plaintext on a public deployment.
     auth_cookie_secure: bool = False
+    # Google OAuth. Both must be set to enable the "Sign in with Google" flow.
+    # The callback redirects to `google_oauth_frontend_url` after exchanging the
+    # code, so the frontend URL must be set for production deployments.
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
+    google_oauth_frontend_url: str = "http://localhost:5173"
     auth_password_min_length: int = Field(default=10, ge=8)
     password_hash_iterations: int = Field(default=600_000, ge=1)
     login_rate_limit: int = Field(default=10, ge=1)

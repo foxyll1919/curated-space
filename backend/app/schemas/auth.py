@@ -58,3 +58,4 @@ class AuthStatusResponse(BaseModel):
 
     users: int
     registration_open: bool
+    google_enabled: bool = False

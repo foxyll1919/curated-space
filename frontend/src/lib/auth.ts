@@ -22,6 +22,8 @@ export type AuthStatus = {
   users: number
   /** Whether the API will accept a new account right now. */
   registration_open: boolean
+  /** Whether the backend has Google OAuth configured. */
+  google_enabled: boolean
 }
 
 type Session = {

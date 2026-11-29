@@ -1,4 +1,4 @@
-"""User accounts and browser sessions.
+"""User accounts, browser sessions and Google OAuth linking.
 
 A signed-in browser holds an opaque token in an httpOnly cookie; the database
 stores only its digest. Item ownership already keys on `items.owner_id`, which a
@@ -123,19 +123,23 @@ def _claim_legacy_items(session: Session, user: User, *, legacy_owner_id: str) -
 def authenticate(session: Session, settings: Settings, *, email: str, password: str) -> User:
     """Return the user for valid credentials, else raise the same 401 for all failures."""
     user = find_user(session, email)
+    if user is not None and user.password_hash is None:
+        # Google-only account: no password to check, same 401 shape.
+        verify_password(password, dummy_password_hash(iterations=settings.password_hash_iterations))
+        raise AuthenticationError()
     # Hash a dummy value when the address is unknown so the response time does
     # not reveal which addresses exist. Keep the dummy at the real configured
     # PBKDF2 cost to avoid turning unknown-address timing into an oracle.
-    encoded = (
+    encoded: str = (
         user.password_hash
-        if user is not None
+        if user is not None and user.password_hash is not None
         else dummy_password_hash(iterations=settings.password_hash_iterations)
     )
     valid = verify_password(password, encoded)
     if user is None or not valid:
         raise AuthenticationError()
     if password_hash_needs_upgrade(
-        user.password_hash,
+        encoded,
         iterations=settings.password_hash_iterations,
     ):
         user.password_hash = hash_password(
@@ -193,6 +197,55 @@ def revoke_session(session: Session, token: str | None) -> None:
     if row is not None:
         session.delete(row)
         session.commit()
+
+
+def find_or_create_google_user(
+    session: Session, settings: Settings, *, google_id: str, email: str
+) -> User:
+    """Return or create a user for a verified Google identity.
+
+    Linking rules, all using the Google-verified email:
+    1. A user with this `google_id` already exists → return it.
+    2. A user with the same email exists but no `google_id` → link and return.
+    3. No match → create a new account (respecting registration policy).
+    """
+    normalized = normalize_email(email)
+
+    existing = session.scalar(select(User).where(User.google_id == google_id))
+    if existing is not None:
+        return existing
+
+    by_email = find_user(session, normalized)
+    if by_email is not None:
+        by_email.google_id = google_id
+        session.commit()
+        logger.info(
+            "google_account_linked",
+            extra={"stage": "auth", "user_id": by_email.id},
+        )
+        return by_email
+
+    is_first_user = count_users(session) == 0
+    if not is_first_user and not settings.auth_allow_registration:
+        raise ConflictError("Registration is closed. Ask the owner for an account.")
+
+    user = User(
+        id=str(uuid4()),
+        email=normalized,
+        password_hash=None,
+        google_id=google_id,
+    )
+    session.add(user)
+    try:
+        session.flush()
+        if is_first_user:
+            _claim_legacy_items(session, user, legacy_owner_id=settings.api_key_owner_id)
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise ConflictError("An account already exists for that address.") from None
+    logger.info("google_user_created", extra={"stage": "auth", "user_id": user.id})
+    return user
 
 
 def purge_expired_sessions(session: Session) -> int:

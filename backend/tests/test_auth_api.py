@@ -267,9 +267,13 @@ def test_first_account_claims_pre_auth_items(make_client, migrated_settings):
 def test_auth_status_reports_registration_availability(make_client, auth_settings):
     client = make_client(auth_settings)
     empty = client.get("/api/v1/auth/status").json()
-    assert empty == {"users": 0, "registration_open": True}
+    assert empty == {"users": 0, "registration_open": True, "google_enabled": False}
     register(client)
-    assert client.get("/api/v1/auth/status").json() == {"users": 1, "registration_open": False}
+    assert client.get("/api/v1/auth/status").json() == {
+        "users": 1,
+        "registration_open": False,
+        "google_enabled": False,
+    }
 
 
 def test_session_cookie_holds_a_raw_token_and_the_db_holds_only_its_digest(

@@ -12,6 +12,7 @@ from starlette.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect
 
 from app.api.routes.auth import router as auth_router
+from app.api.routes.google_oauth import router as google_oauth_router
 from app.api.routes.health import router as health_router
 from app.api.routes.items import router as items_router
 from app.api.routes.usage import router as usage_router
@@ -156,6 +157,7 @@ def create_app(
     )
     app.include_router(health_router, prefix="/api/v1")
     app.include_router(auth_router, prefix="/api/v1")
+    app.include_router(google_oauth_router, prefix="/api/v1")
     app.include_router(items_router, prefix="/api/v1")
     app.include_router(usage_router, prefix="/api/v1")
     app.include_router(intelligence_router, prefix="/api/v1")

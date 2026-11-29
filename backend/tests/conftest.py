@@ -35,6 +35,9 @@ def make_settings(tmp_path: Path, **overrides: object) -> Settings:
         gemini_api_key=None,
         api_key="test-api-key",
         auth_allow_registration=False,
+        # Disable Google OAuth in tests unless explicitly overridden.
+        google_client_id=None,
+        google_client_secret=None,
         # PBKDF2 at 600k iterations would dominate the suite's runtime; the
         # cost of a slow hash is a security property these tests do not check.
         password_hash_iterations=1_000,
