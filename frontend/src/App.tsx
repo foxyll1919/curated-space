@@ -88,6 +88,13 @@ const router = createBrowserRouter([
     element: <RedirectIfSignedIn />,
   },
   {
+    // The service worker intercepts POST /share from the OS share sheet,
+    // stashes the files, and redirects to /?shared=1. A direct GET /share
+    // (e.g. a bookmark) just goes to the library.
+    path: '/share',
+    element: <Navigate to="/" replace />,
+  },
+  {
     path: '/',
     element: <RequireAccount />,
     children: [

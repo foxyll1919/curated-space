@@ -14,6 +14,7 @@ import { isItemStatus, labelEntries, type Item, type ItemStatus } from '@/lib/ap
 import { itemRatio } from '@/lib/ratio'
 import { itemKeys, useInfiniteItems } from '@/hooks/useItems'
 import { placeholderItem, type UploadJob } from '@/hooks/useUpload'
+import { useShareTarget } from '@/hooks/useShareTarget'
 
 const SKELETON_COUNT = 10
 const GRID_CLASSES =
@@ -34,6 +35,8 @@ export function LibraryPage() {
   const [params, setParams] = useSearchParams()
   const queryClient = useQueryClient()
   const filters = useMemo(() => readFilters(params), [params])
+
+  useShareTarget()
 
   /**
    * Screenshots accepted in this session, held locally until the server list
