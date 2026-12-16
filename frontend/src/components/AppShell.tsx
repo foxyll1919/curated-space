@@ -40,7 +40,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </a>
 
       <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur-sm">
-        <div className="mx-auto flex h-14 w-full max-w-[1600px] items-center gap-4 px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto flex h-14 w-full max-w-[1600px] items-center gap-1 px-3 sm:gap-4 sm:px-6 lg:px-8">
           <NavLink
             to="/"
             className="flex shrink-0 items-center gap-2.5 font-serif text-[17px] italic leading-none text-foreground"
@@ -49,7 +49,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               src="/favicon.jpg"
               alt=""
               aria-hidden="true"
-              className="size-5 rounded-full object-cover"
+              className="hidden size-5 min-[360px]:block rounded-full object-cover"
             />
             Curated Space
           </NavLink>

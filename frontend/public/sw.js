@@ -12,7 +12,7 @@
  * always made by the page, not by the SW.
  */
 
-const SW_VERSION = '1'
+const SW_VERSION = '2'
 const CACHE_NAME = `cs-shell-v${SW_VERSION}`
 
 /** App shell assets cached on install. */
@@ -30,7 +30,7 @@ self.addEventListener('activate', (event) => {
   // Purge old caches from previous versions.
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith('cs-shell-v') && k !== CACHE_NAME).map((k) => caches.delete(k)))
     )
   )
   // Start controlling all open tabs immediately.
@@ -43,7 +43,7 @@ self.addEventListener('fetch', (event) => {
   // ── Share Target POST ─────────────────────────────────────────────
   // The OS share sheet posts to /share. The SW intercepts it, stashes
   // the shared file(s) in a temporary cache, and redirects to the app
-  // at /?shared=1 so the client page can pick them up and upload with
+  // at /?shared=<batch> so the client page can pick them up and upload with
   // the user's session cookie.
   if (url.pathname === '/share' && event.request.method === 'POST') {
     event.respondWith(handleShareTarget(event.request))
@@ -76,35 +76,32 @@ self.addEventListener('fetch', (event) => {
 async function handleShareTarget(request) {
   try {
     const formData = await request.formData()
-    const files = formData.getAll('media')
-
-    if (files.length > 0) {
-      // Store the shared files in a temporary cache so the client page
-      // can retrieve them. The cache entry is keyed to a fixed URL that
-      // the app knows to check on load.
-      const cache = await caches.open('cs-share-target')
-      const payload = []
-      for (const file of files) {
-        if (file instanceof File) {
-          payload.push({
-            name: file.name,
-            type: file.type,
-            buffer: Array.from(new Uint8Array(await file.arrayBuffer())),
-          })
-        }
+    const files = formData.getAll('media').filter((file) => file instanceof File)
+    if (!files.length) throw new Error('No files')
+    const cache = await caches.open('cs-share-target')
+    const batch = crypto.randomUUID()
+    // Store binary multipart bodies separately so retries keep only unsaved files.
+    for (const key of await cache.keys()) {
+      const response = await cache.match(key)
+      if (response && Date.now() - Number(response.headers.get('X-Shared-At')) > 86400000) {
+        await cache.delete(key)
       }
-      await cache.put(
-        '/_shared-files',
-        new Response(JSON.stringify(payload), {
-          headers: { 'Content-Type': 'application/json' },
-        })
-      )
     }
-  } catch (err) {
-    // If we cannot read the form data, redirect to the app anyway.
-    console.error('[SW] Share target error:', err)
+    const written = []
+    try {
+      for (const file of files) {
+        const key = '/_shared-files/' + batch + '/' + crypto.randomUUID()
+        const body = new FormData()
+        body.append('media', file)
+        await cache.put(key, new Response(body, { headers: { 'X-Shared-At': String(Date.now()) } }))
+        written.push(key)
+      }
+    } catch (error) {
+      await Promise.all(written.map((key) => cache.delete(key)))
+      throw error
+    }
+    return Response.redirect('/?shared=' + batch, 303)
+  } catch {
+    return Response.redirect('/?shared=error', 303)
   }
-
-  // Redirect to the app with a flag so it knows to check the cache.
-  return Response.redirect('/?shared=1', 303)
 }

@@ -1,76 +1,79 @@
-import { useCallback, useEffect, useRef } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { api } from '@/lib/api'
+import type { UploadEntry } from './useUpload'
 
-/**
- * Picks up images stashed by the service worker's share target handler and
- * uploads them through the normal authenticated API.
- *
- * The SW cannot call the API itself (the session cookie is httpOnly and not
- * accessible from a service worker), so the flow is:
- *
- * 1. OS share sheet → POST /share → SW intercepts, stashes files in a
- *    temporary cache, redirects to /?shared=1
- * 2. The app loads, this hook sees `?shared=1`, reads the cache, uploads
- *    each file, and cleans up.
- */
+const CACHE = 'cs-share-target'
+const SESSION_KEY = 'cs-share-batch'
+
+// A sign-in redirect may replace the URL before the library mounts. Retain
+// only the random batch identifier in this tab, never file bytes or names.
+export function rememberShare() {
+  const batch = new URLSearchParams(location.search).get('shared')
+  if (!batch) return
+  try {
+    sessionStorage.setItem(SESSION_KEY, batch)
+  } catch {
+    // The library reports unavailable storage when loading the batch.
+  }
+}
+
+export function forgetShare() {
+  try {
+    sessionStorage.removeItem(SESSION_KEY)
+  } catch {
+    // This browser has disabled tab storage.
+  }
+}
+
 export function useShareTarget() {
-  const [searchParams, setSearchParams] = useSearchParams()
-  const processed = useRef(false)
-
-  const processSharedFiles = useCallback(async () => {
-    if (processed.current) return
-    processed.current = true
-
-    try {
-      const cache = await caches.open('cs-share-target')
-      const response = await cache.match('/_shared-files')
-      if (!response) return
-
-      const files: Array<{ name: string; type: string; buffer: number[] }> =
-        await response.json()
-
-      await cache.delete('/_shared-files')
-
-      if (files.length === 0) return
-
-      toast(`Saving ${files.length} shared ${files.length === 1 ? 'screenshot' : 'screenshots'}…`)
-
-      let succeeded = 0
-      let failed = 0
-
-      for (const entry of files) {
-        try {
-          const bytes = new Uint8Array(entry.buffer)
-          const file = new File([bytes], entry.name || 'shared-image.png', {
-            type: entry.type || 'image/png',
-          })
-          await api.upload(file, false)
-          succeeded++
-        } catch {
-          failed++
-        }
-      }
-
-      if (succeeded > 0) {
-        toast.success(
-          `${succeeded} ${succeeded === 1 ? 'screenshot' : 'screenshots'} saved to your library.`,
-        )
-      }
-      if (failed > 0) {
-        toast.error(`${failed} ${failed === 1 ? 'screenshot' : 'screenshots'} could not be saved.`)
-      }
-    } catch (err) {
-      console.error('Share target processing failed:', err)
-      toast.error('Could not process the shared image.')
-    }
-  }, [])
+  const [entries, setEntries] = useState<UploadEntry[]>([])
+  const [error, setError] = useState(false)
 
   useEffect(() => {
-    if (searchParams.get('shared') === '1') {
-      setSearchParams({}, { replace: true })
-      void processSharedFiles()
+    let cancelled = false
+    async function load() {
+      const batch = sessionStorage.getItem(SESSION_KEY)
+      if (!batch) return
+      if (batch === 'error') {
+        sessionStorage.removeItem(SESSION_KEY)
+        setError(true)
+        return
+      }
+      if (!/^[0-9a-f-]{36}$/.test(batch)) return
+      const cache = await caches.open(CACHE)
+      const prefix = '/_shared-files/' + batch + '/'
+      const keys = (await cache.keys()).filter((key) => new URL(key.url).pathname.startsWith(prefix))
+      const loaded: UploadEntry[] = []
+      for (const key of keys) {
+        const response = await cache.match(key)
+        if (!response) continue
+        if (Date.now() - Number(response.headers.get('X-Shared-At')) > 86400000) {
+          await cache.delete(key)
+          continue
+        }
+        const file = (await response.formData()).get('media')
+        if (!(file instanceof File)) continue
+        loaded.push({
+          file,
+          id: key.url.slice(key.url.lastIndexOf('/') + 1),
+          remove: () => {
+            void cache.delete(key).catch(() => toast.error('Could not clear a temporary shared file.'))
+          },
+        })
+      }
+      if (cancelled) return
+      if (!loaded.length) sessionStorage.removeItem(SESSION_KEY)
+      setEntries(loaded)
     }
-  }, [searchParams, setSearchParams, processSharedFiles])
+    void load().catch(() => { if (!cancelled) setError(true) })
+    return () => { cancelled = true }
+  }, [])
+
+  const discard = useCallback(() => {
+    for (const entry of entries) entry.remove?.()
+    forgetShare()
+    setEntries([])
+  }, [entries])
+
+  return { entries, discard, error, take: () => setEntries([]) }
 }

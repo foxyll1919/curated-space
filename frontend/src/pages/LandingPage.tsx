@@ -119,7 +119,7 @@ const LABELS = [
   },
   {
     name: 'Responsible AI',
-    desc: 'Screenshots are sent to Gemini only for analysis — never for model training. You can skip analysis entirely for sensitive screenshots.',
+    desc: 'Gemini reads screenshots to suggest titles and tags. Choose “Don’t analyze” to save a screenshot without sending it to Gemini.',
     medium: 'Medium: Gemini API with data-use safeguards',
   },
 ]
@@ -255,8 +255,8 @@ export function LandingPage() {
         <h3 className="ld-ethics-heading ld-reveal" id="ld-ethics-h">A note on AI and your screenshots</h3>
         <p className="ld-ethics-body ld-reveal">
           Curated Space uses Google Gemini to read your screenshots and extract titles, descriptions and tags.
-          Screenshots are sent to the Gemini API for analysis only&nbsp;— they are not used to train models.
-          You can save any screenshot without analysis by toggling "Don't analyze," and it will never be sent to any AI&nbsp;provider.
+          How Google handles the data depends on the billing plan.
+          For sensitive screenshots, turn on "Don't analyze" before you save. You can request analysis later.
           Review Google's{' '}
           <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Gemini&nbsp;API&nbsp;terms</a>
           {' '}and{' '}

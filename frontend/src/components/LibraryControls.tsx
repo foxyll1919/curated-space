@@ -60,6 +60,7 @@ export function LibraryControls({ filters, onChange, labels, resultCount }: Libr
         />
         <input
           type="search"
+          maxLength={256}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           placeholder="Search titles, descriptions and tags…"
@@ -116,8 +117,9 @@ function StatusFilter({
   onChange: (status: ItemStatus | undefined) => void
 }) {
   const active = value ? FILTERABLE_STATUSES.find((entry) => entry.value === value) : undefined
+  const [open, setOpen] = useState(false)
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="outline" className={cn('rounded-none', active && 'border-orchid')}>
           {active ? active.label : 'Any status'}
@@ -129,7 +131,7 @@ function StatusFilter({
           <CommandList>
             <CommandGroup>
               <CommandItem
-                onSelect={() => onChange(undefined)}
+                onSelect={() => { setOpen(false); onChange(undefined) }}
                 className="rounded-none"
               >
                 <CheckIcon
@@ -142,7 +144,7 @@ function StatusFilter({
                 <CommandItem
                   key={entry.value}
                   value={entry.value}
-                  onSelect={() => onChange(entry.value)}
+                  onSelect={() => { setOpen(false); onChange(entry.value) }}
                   className="rounded-none"
                 >
                   <CheckIcon
@@ -173,11 +175,12 @@ function LabelFilter({
   labels: string[]
   onChange: (label: string | undefined) => void
 }) {
+  const [open, setOpen] = useState(false)
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" className={cn('rounded-none', value && 'border-orchid')}>
-          {value ? value : 'Any label'}
+        <Button variant="outline" className={cn('max-w-full rounded-none', value && 'border-orchid')}>
+          <span className="truncate">{value || 'Any label'}</span>
           <ChevronDownIcon data-icon="inline-end" />
         </Button>
       </PopoverTrigger>
@@ -186,7 +189,7 @@ function LabelFilter({
           <CommandInput placeholder="Find a label…" className="rounded-none" />
           <CommandList>
             <CommandGroup>
-              <CommandItem onSelect={() => onChange(undefined)} className="rounded-none">
+              <CommandItem onSelect={() => { setOpen(false); onChange(undefined) }} className="rounded-none">
                 <CheckIcon className={cn(!value && 'opacity-100', value && 'opacity-0')} />
                 Any label
               </CommandItem>
@@ -194,7 +197,7 @@ function LabelFilter({
                 <CommandItem
                   key={label}
                   value={label}
-                  onSelect={() => onChange(label)}
+                  onSelect={() => { setOpen(false); onChange(label) }}
                   className="rounded-none"
                 >
                   <CheckIcon className={cn(value === label && 'opacity-100', value !== label && 'opacity-0')} />
@@ -202,7 +205,7 @@ function LabelFilter({
                 </CommandItem>
               ))}
             </CommandGroup>
-            <CommandEmpty>No labels in this library yet.</CommandEmpty>
+            <CommandEmpty>No matching labels in the loaded results.</CommandEmpty>
           </CommandList>
         </Command>
       </PopoverContent>

@@ -11,6 +11,7 @@ import { useCallback, useEffect, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { auth, fetchAccount, type Account } from '@/lib/auth'
 import { AuthContext, accountKey, authStatusKey } from '@/lib/auth-context'
+import { forgetShare } from '@/hooks/useShareTarget'
 import { UNAUTHORIZED_EVENT } from '@/lib/api'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -38,6 +39,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * screenshots from cache for a frame.
    */
   const endSession = useCallback(() => {
+    forgetShare()
     queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== 'auth' })
     queryClient.setQueryData(accountKey, null)
     void queryClient.invalidateQueries({ queryKey: authStatusKey })

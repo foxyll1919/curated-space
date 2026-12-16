@@ -69,6 +69,7 @@ export function useItemStatusPoll(id: string, options?: { initialDelayMs?: numbe
 
   const refresh = useCallback(() => {
     setGaveUp(false)
+    setError(null)
     setItem(null)
     setAttempt((value) => value + 1)
   }, [])

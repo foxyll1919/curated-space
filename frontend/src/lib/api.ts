@@ -267,9 +267,10 @@ export const api = {
    * background. Content-Type is deliberately not set so the browser can add the
    * multipart boundary itself.
    */
-  upload: (file: File, skipAnalysis: boolean) => {
+  upload: (file: File, skipAnalysis: boolean, uploadId: string) => {
     const form = new FormData()
     form.append('file', file, file.name)
+    form.append('upload_id', uploadId)
     if (skipAnalysis) form.append('skip_analysis', 'true')
     return request<AcceptedItem>('/items', { method: 'POST', body: form })
   },

@@ -4,12 +4,10 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { useUploadQueue, type UploadJob } from '@/hooks/useUpload'
+import { useOutletContext } from 'react-router-dom'
+import { useAuth } from '@/lib/auth-context'
+import { ACCEPTED_TYPES, type useUploadQueue, type UploadJob } from '@/hooks/useUpload'
 import { cn } from 'cn'
-
-export type UploadSurfaceProps = {
-  onAccepted: (job: UploadJob) => void
-}
 
 /** Rows shown before the batch is collapsed behind a "Show all" control. */
 const VISIBLE_JOBS = 4
@@ -30,16 +28,16 @@ function looksLikeImage(file: File): boolean {
  * This is deliberately one short band rather than a panel. The library is the
  * point, so the way in stays a single strip above it.
  */
-export function UploadSurface({ onAccepted }: UploadSurfaceProps) {
-  const [skipAnalysis, setSkipAnalysis] = useState(false)
+export function UploadSurface() {
+  const { account } = useAuth()
   const [dragging, setDragging] = useState(false)
   const [showAllJobs, setShowAllJobs] = useState(false)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const dragDepth = useRef(0)
 
-  const { jobs, enqueue, dismiss, clearSettled, isBusy, rateLimitNote } = useUploadQueue({
-    onAccepted,
-  })
+  const { jobs, enqueue, dismiss, clearSaved, retry, waiting, skipAnalysis, setSkipAnalysis, shared } =
+    useOutletContext<ReturnType<typeof useUploadQueue>>()
+  const incoming = shared.entries
 
   const submit = useCallback(
     (files: File[]) => {
@@ -52,17 +50,7 @@ export function UploadSurface({ onAccepted }: UploadSurfaceProps) {
       }
       if (images.length === 0) return
 
-      const added = enqueue(images, skipAnalysis)
-      const refused = added.filter((job) => job.state === 'failed')
-      if (refused.length > 0) {
-        toast.error(refused[0]?.error ?? 'That file could not be saved.')
-      }
-      const queued = added.length - refused.length
-      if (queued > 0) {
-        toast(
-          `${queued} ${queued === 1 ? 'screenshot is' : 'screenshots are'} saving.`,
-        )
-      }
+      enqueue(images.map((file) => ({ file, id: crypto.randomUUID() })), skipAnalysis)
     },
     [enqueue, skipAnalysis],
   )
@@ -87,17 +75,11 @@ export function UploadSurface({ onAccepted }: UploadSurfaceProps) {
     submit(readFiles(event.dataTransfer.files))
   }
 
-  const settledJobs = jobs.filter((job) => job.state === 'accepted' || job.state === 'failed')
-  /*
-    A long batch would otherwise push the library itself off the screen, so the
-    list is capped. Anything unfinished is always inside the first rows, because
-    accepted and failed entries are appended in the order they finish.
-  */
-  const inFlightJobs = jobs.filter((job) => job.state !== 'accepted' && job.state !== 'failed')
-  const settledTail = jobs.filter((job) => job.state === 'accepted' || job.state === 'failed')
-  const visibleJobs = showAllJobs
-    ? jobs
-    : [...inFlightJobs, ...settledTail].slice(0, VISIBLE_JOBS)
+  const saved = jobs.filter((job) => job.state === 'accepted')
+  const failures = jobs.filter((job) => job.state === 'failed')
+  const pending = jobs.filter((job) => job.state !== 'accepted' && job.state !== 'failed')
+  const ordered = [...failures, ...pending, ...saved]
+  const visibleJobs = showAllJobs ? ordered : ordered.slice(0, VISIBLE_JOBS)
 
   return (
     <section aria-label="Save screenshots" className="flex flex-col gap-3">
@@ -125,7 +107,7 @@ export function UploadSurface({ onAccepted }: UploadSurfaceProps) {
             {dragging ? 'Drop to save' : 'Drop screenshots here, or paste from the clipboard'}
           </p>
           <p className="text-xs text-muted-foreground">
-            PNG, JPEG, WebP, GIF or BMP, up to 8 MB each.
+            PNG, JPEG or WebP, up to 8 MB each.
           </p>
         </div>
 
@@ -151,7 +133,7 @@ export function UploadSurface({ onAccepted }: UploadSurfaceProps) {
               Don&apos;t analyze
             </Label>
             <p id="skip-analysis-description" className="max-w-[26ch] text-xs text-muted-foreground">
-              Saves without AI analysis — not sent to any provider.
+              {skipAnalysis ? 'Saves the image without sending it to Gemini.' : 'Gemini will read the image to suggest a title and tags.'}
             </p>
           </div>
           <ShieldIcon aria-hidden="true" className="mt-0.5 hidden size-4 text-muted-foreground sm:block" />
@@ -160,9 +142,9 @@ export function UploadSurface({ onAccepted }: UploadSurfaceProps) {
         <input
           ref={inputRef}
           type="file"
-          accept="image/*"
+          accept={ACCEPTED_TYPES.join(",")}
           multiple
-          className="sr-only"
+          hidden
           aria-label="Choose screenshot files"
           onChange={(event) => {
             submit(readFiles(event.target.files))
@@ -171,17 +153,35 @@ export function UploadSurface({ onAccepted }: UploadSurfaceProps) {
         />
       </div>
 
-      {rateLimitNote ? (
-        <p role="status" className="text-sm text-status-deferred">
-          {rateLimitNote}
+      {shared.error && (
+        <p role="alert" className="text-sm text-status-failed">
+          Could not open the shared files. Choose the images to upload them directly.
         </p>
-      ) : null}
+      )}
+      {incoming.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 border-b border-border pb-3 text-sm">
+          <p className="min-w-0 flex-auto wrap-anywhere">
+            Save {incoming.length} shared {incoming.length === 1 ? 'image' : 'images'} to {account?.email}
+            {skipAnalysis ? ' without analysis?' : ' with Gemini analysis?'}
+          </p>
+          <Button onClick={() => {
+            enqueue(incoming, skipAnalysis)
+            shared.take()
+          }}>Save shared images</Button>
+          <Button variant="outline" onClick={shared.discard}>Discard</Button>
+        </div>
+      )}
+      {waiting && (
+        <p role="status" className="text-sm text-foreground">
+          Upload limit reached. Saving will resume automatically when the limit resets.
+        </p>
+      )}
 
       {jobs.length > 0 ? (
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between">
-            <p className="font-mono text-[11px] tracking-wide text-muted-foreground uppercase">
-              This batch
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-medium text-foreground" role="status">
+              {saved.length} of {jobs.length} saved{failures.length ? ', ' + failures.length + ' failed' : ''}
             </p>
             <div className="flex items-center gap-1">
               {jobs.length > VISIBLE_JOBS ? (
@@ -189,9 +189,9 @@ export function UploadSurface({ onAccepted }: UploadSurfaceProps) {
                   {showAllJobs ? 'Show less' : `Show all ${jobs.length}`}
                 </Button>
               ) : null}
-              {settledJobs.length > 0 ? (
-                <Button variant="ghost" size="xs" onClick={clearSettled}>
-                  Clear finished
+              {saved.length > 0 ? (
+                <Button variant="ghost" size="xs" onClick={clearSaved}>
+                  Clear saved
                 </Button>
               ) : null}
             </div>
@@ -202,10 +202,19 @@ export function UploadSurface({ onAccepted }: UploadSurfaceProps) {
                 key={job.localId}
                 className="flex items-center gap-3 border-b border-border py-1.5 text-sm last:border-b-0"
               >
-                <span className="min-w-0 flex-1 truncate text-foreground">{job.name}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-foreground" title={job.name}>{job.name}</p>
+                  {job.error && <p className="wrap-anywhere text-sm text-status-failed">{job.error}</p>}
+                </div>
+                {job.retryable && (
+                  <Button variant="outline" size="sm" onClick={() => retry(job.localId)}
+                    aria-label={'Retry ' + job.name}>
+                    Retry
+                  </Button>
+                )}
                 <span
                   className={cn(
-                    'shrink-0 font-mono text-[11px]',
+                    'shrink-0 text-xs',
                     job.state === 'failed' ? 'text-status-failed' : 'text-muted-foreground',
                   )}
                 >
@@ -224,11 +233,6 @@ export function UploadSurface({ onAccepted }: UploadSurfaceProps) {
               </li>
             ))}
           </ul>
-          {isBusy ? (
-            <p aria-live="polite" className="sr-only">
-              Uploading. {jobs.length - settledJobs.length} still to go.
-            </p>
-          ) : null}
         </div>
       ) : null}
     </section>

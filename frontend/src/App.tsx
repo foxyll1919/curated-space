@@ -4,13 +4,10 @@ import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AppShell } from '@/components/AppShell'
 import { LandingPage } from '@/pages/LandingPage'
-import { LibraryPage } from '@/pages/LibraryPage'
-import { ItemPage } from '@/pages/ItemPage'
 import { LoginPage } from '@/pages/LoginPage'
-import { SettingsPage } from '@/pages/SettingsPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
-import { AskPage } from '@/pages/AskPage'
 import { AuthProvider } from '@/hooks/useAuth'
+import { useUploadQueue } from '@/hooks/useUpload'
 import { useAuth } from '@/lib/auth-context'
 import { isApiError } from '@/lib/api'
 
@@ -50,9 +47,14 @@ function RequireAccount() {
     return <Navigate to="/welcome" replace state={{ from: location.pathname }} />
   }
 
+  return <SignedInShell key={account.id} />
+}
+
+function SignedInShell() {
+  const uploads = useUploadQueue()
   return (
     <AppShell>
-      <Outlet />
+      <Outlet context={uploads} />
     </AppShell>
   )
 }
@@ -89,7 +91,7 @@ const router = createBrowserRouter([
   },
   {
     // The service worker intercepts POST /share from the OS share sheet,
-    // stashes the files, and redirects to /?shared=1. A direct GET /share
+    // stashes the files, and redirects to /?shared=<batch>. A direct GET /share
     // (e.g. a bookmark) just goes to the library.
     path: '/share',
     element: <Navigate to="/" replace />,
@@ -97,12 +99,13 @@ const router = createBrowserRouter([
   {
     path: '/',
     element: <RequireAccount />,
+    hydrateFallbackElement: <p role="status" className="p-6 text-sm">Loading library…</p>,
     children: [
-      { index: true, element: <LibraryPage /> },
-      { path: 'ask', element: <AskPage /> },
-      { path: 'settings', element: <SettingsPage /> },
+      { index: true, lazy: async () => ({ Component: (await import('@/pages/LibraryPage')).LibraryPage }) },
+      { path: 'ask', lazy: async () => ({ Component: (await import('@/pages/AskPage')).AskPage }) },
+      { path: 'settings', lazy: async () => ({ Component: (await import('@/pages/SettingsPage')).SettingsPage }) },
       { path: 'usage', element: <Navigate to="/settings" replace /> },
-      { path: 'item/:id', element: <ItemPage /> },
+      { path: 'item/:id', lazy: async () => ({ Component: (await import('@/pages/ItemPage')).ItemPage }) },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

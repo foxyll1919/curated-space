@@ -1,6 +1,6 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { useSearchParams } from 'react-router-dom'
+import { useOutletContext, useSearchParams } from 'react-router-dom'
 import { AlertCircleIcon, CompassIcon, RefreshCwIcon, SearchXIcon } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -10,11 +10,10 @@ import { MasonryItem } from '@/components/MasonryItem'
 import { InfiniteScrollSentinel, PendingCard } from '@/components/PendingCard'
 import { LibraryControls, type Filters } from '@/components/LibraryControls'
 import { UploadSurface } from '@/components/UploadSurface'
-import { isItemStatus, labelEntries, type Item, type ItemStatus } from '@/lib/api'
+import { isItemStatus, labelEntries, type ItemStatus } from '@/lib/api'
 import { itemRatio } from '@/lib/ratio'
-import { itemKeys, useInfiniteItems } from '@/hooks/useItems'
-import { placeholderItem, type UploadJob } from '@/hooks/useUpload'
-import { useShareTarget } from '@/hooks/useShareTarget'
+import type { useUploadQueue } from '@/hooks/useUpload'
+import { itemKeys, useInfiniteItems, useItemStatusPoll } from '@/hooks/useItems'
 
 const SKELETON_COUNT = 10
 const GRID_CLASSES =
@@ -34,15 +33,15 @@ function readFilters(params: URLSearchParams): Filters {
 export function LibraryPage() {
   const [params, setParams] = useSearchParams()
   const queryClient = useQueryClient()
+  const { jobs } = useOutletContext<ReturnType<typeof useUploadQueue>>()
+  useEffect(() => {
+    if (!params.has('shared')) return
+    const next = new URLSearchParams(params)
+    next.delete('shared')
+    setParams(next, { replace: true })
+  }, [params, setParams])
+
   const filters = useMemo(() => readFilters(params), [params])
-
-  useShareTarget()
-
-  /**
-   * Screenshots accepted in this session, held locally until the server list
-   * catches up. They render above everything else, in the order they arrived.
-   */
-  const [justSaved, setJustSaved] = useState<Map<string, Item>>(new Map())
 
   const query = useMemo(
     () => ({ q: filters.q, status: filters.status, label: filters.label }),
@@ -78,58 +77,25 @@ export function LibraryPage() {
     [setParams],
   )
 
-  const onAccepted = useCallback(
-    (job: UploadJob) => {
-      const item = placeholderItem(job)
-      if (!item) return
-      setJustSaved((current) => new Map(current).set(item.id, item))
-      void queryClient.invalidateQueries({ queryKey: itemKeys.lists() })
-    },
-    [queryClient],
-  )
+  const onResolved = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: itemKeys.lists() })
+  }, [queryClient])
 
-  const onResolved = useCallback(
-    (item: Item) => {
-      setJustSaved((current) => {
-        if (!current.has(item.id)) return current
-        const next = new Map(current)
-        next.delete(item.id)
-        return next
-      })
-      void queryClient.invalidateQueries({ queryKey: itemKeys.lists() })
-    },
-    [queryClient],
-  )
-
-  /**
-   * A card that polled for a full minute without settling is handed back to the
-   * server list, where the item keeps its own still-processing state.
-   */
-  const onGaveUp = useCallback(
-    (id: string) => {
-      setJustSaved((current) => {
-        if (!current.has(id)) return current
-        const next = new Map(current)
-        next.delete(id)
-        return next
-      })
-      void queryClient.invalidateQueries({ queryKey: itemKeys.lists() })
-    },
-    [queryClient],
-  )
-
-  const optimistic = [...justSaved.values()]
-  const optimisticIds = new Set(optimistic.map((item) => item.id))
-  const visible = [...optimistic, ...serverItems.filter((item) => !optimisticIds.has(item.id))]
-  const total = visible.length
-
+  // The server owns filter membership, including newly accepted screenshots.
+  const total = serverItems.length
   const filtering = filters.q !== '' || filters.status !== undefined || filters.label !== undefined
   const showEmptyLibrary = !isPending && !isError && total === 0 && !filtering
   const showNoMatches = !isPending && !isError && total === 0 && filtering
 
   return (
     <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
-      <UploadSurface onAccepted={onAccepted} />
+      <UploadSurface />
+      {filtering && jobs.map(({ itemId, itemStatus }) =>
+        itemId && (itemStatus === 'pending' || itemStatus === 'processing') &&
+        !serverItems.some((item) => item.id === itemId) ? (
+          <FilteredUpload key={itemId} id={itemId} onResolved={onResolved} />
+        ) : null,
+      )}
 
       <LibraryControls
         filters={filters}
@@ -157,12 +123,12 @@ export function LibraryPage() {
       {showEmptyLibrary ? <EmptyLibrary /> : null}
       {showNoMatches ? <NoMatches filters={filters} onClear={() => onChange({ q: '' })} /> : null}
 
-      {visible.length > 0 ? (
+      {serverItems.length > 0 ? (
         <ul className={GRID_CLASSES} aria-label="Saved screenshots">
-          {visible.map((item) => (
+          {serverItems.map((item) => (
             <MasonryItem key={item.id} ratio={itemRatio(item)}>
-              {optimisticIds.has(item.id) ? (
-                <PendingCard item={item} onResolved={onResolved} onGaveUp={onGaveUp} />
+              {item.status === 'pending' || item.status === 'processing' ? (
+                <PendingCard item={item} onResolved={onResolved} />
               ) : (
                 <ItemCard item={item} />
               )}
@@ -177,6 +143,15 @@ export function LibraryPage() {
       ) : null}
     </div>
   )
+}
+
+// A new item may only match the current search after its title and tags arrive.
+function FilteredUpload({ id, onResolved }: { id: string; onResolved: () => void }) {
+  const { settled, gaveUp } = useItemStatusPoll(id)
+  useEffect(() => {
+    if (settled && !gaveUp) onResolved()
+  }, [settled, gaveUp, onResolved])
+  return null
 }
 
 function GridSkeleton() {
@@ -203,8 +178,8 @@ function EmptyLibrary() {
       <CompassIcon className="size-6 text-muted-foreground" aria-hidden="true" />
       <p className="font-serif text-xl italic text-balance text-foreground">Nothing saved yet</p>
       <p className="max-w-prose text-sm text-pretty text-muted-foreground">
-        Drop a screenshot above, paste one straight from the clipboard, or pick files. Each one is
-        stored in your library and given a title, a description and tags.
+        Drop a screenshot above, paste one straight from the clipboard, or pick files. For sensitive
+        screenshots, turn on “Don’t analyze” before saving. You can add titles and tags yourself.
       </p>
     </div>
   )
@@ -218,7 +193,7 @@ function NoMatches({ filters, onClear }: { filters: Filters; onClear: () => void
       <p className="max-w-prose text-sm text-muted-foreground">
         {filters.q ? (
           <>
-            Nothing matches <span className="text-foreground">{filters.q}</span>. Terms are matched
+            Nothing matches <span className="wrap-anywhere text-foreground">{filters.q}</span>. Terms are matched
             together, so all of them have to appear.
           </>
         ) : (

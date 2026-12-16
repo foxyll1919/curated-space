@@ -51,7 +51,7 @@ const FAILURE_COPY: Record<string, { headline: string; detail: string; retryable
   },
   budget_exceeded: {
     headline: 'Waiting on the analysis budget',
-    detail: 'The image was saved. Analysis resumes once the budget allows it.',
+    detail: 'The image was saved. Try analyzing it again when the budget resets.',
     retryable: true,
   },
   rate_limited: {

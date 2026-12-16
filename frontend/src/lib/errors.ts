@@ -21,13 +21,15 @@ export class ApiError extends Error {
   readonly status: number
   readonly code: string
   readonly requestId: string | null
+  readonly retryAfterMs?: number
 
-  constructor(init: { status: number; code: string; message: string; requestId: string | null }) {
+  constructor(init: { status: number; code: string; message: string; requestId: string | null; retryAfterMs?: number }) {
     super(init.message)
     this.name = 'ApiError'
     this.status = init.status
     this.code = init.code
     this.requestId = init.requestId
+    this.retryAfterMs = init.retryAfterMs
   }
 
   /** Uploads are limited to 10 per 60s; the client queues instead of hammering. */
@@ -76,7 +78,9 @@ export async function toApiError(response: Response): Promise<ApiError> {
     // the request id header are still usable, so keep them.
   }
 
-  return new ApiError({ status: response.status, code, message, requestId })
+  const seconds = Number(response.headers.get('Retry-After'))
+  const retryAfterMs = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined
+  return new ApiError({ status: response.status, code, message, requestId, retryAfterMs })
 }
 
 export function toTransportError(cause: unknown): ApiError {
