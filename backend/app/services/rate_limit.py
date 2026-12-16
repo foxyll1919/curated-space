@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from math import ceil
 from threading import Lock
 from time import monotonic
 
@@ -36,7 +37,7 @@ class FixedWindowRateLimiter:
                 if old_window != window:
                     count = 0
                 if count >= limit:
-                    raise RateLimitError()
+                    raise RateLimitError(ceil((window + 1) * window_seconds - now))
                 self._windows[counter_key] = (window, count + 1)
             # Bound stale entries without introducing a background task.
             if len(self._windows) > 10_000:

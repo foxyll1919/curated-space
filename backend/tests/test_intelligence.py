@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from app.db.models import Item, ItemEmbedding
+from app.services.embeddings import embedding_text, text_hash
 
 
 class FakeEmbeddingProvider:
@@ -56,7 +57,7 @@ def _add_item(
             ItemEmbedding(
                 item_id=item_id,
                 model="fake-embedding",
-                text_hash="test",
+                text_hash=text_hash(embedding_text(item.title, item.description, item.tags)),
                 dimensions=len(vector),
                 vector=vector,
             )
@@ -462,3 +463,51 @@ def test_agent_stream_no_results(client):
     source_event = next(e for e in events if e["event"] == "sources")
     assert source_event["data"]["sources"] == []
     assert source_event["data"]["insufficient_evidence"] is True
+
+
+def test_embedding_outage_preserves_hybrid_hits(client):
+    class Offline(FakeEmbeddingProvider):
+        def embed_text(self, text):
+            raise TimeoutError()
+
+    client.app.state.embedding_provider = Offline()
+    _add_item(
+        client.app.state.session_factory,
+        item_id="one",
+        owner_id="legacy-owner",
+        title="Architecture",
+        vector=[1.0, 0.0],
+    )
+    response = client.get("/api/v1/intelligence/search", params={"q": "architecture"})
+    assert response.status_code == 200
+    assert response.json()["mode"] == "keyword-fallback"
+    assert [item["id"] for item in response.json()["items"]] == ["one"]
+
+
+def test_edit_replaces_vector_and_ignores_delayed_and_wrong_model_results(client):
+    from app.services.pipeline import embed_item
+
+    provider = FakeEmbeddingProvider()
+    client.app.state.embedding_provider = provider
+    context = client.app.state.pipeline_context
+    context.embedding_provider = provider
+    _add_item(
+        context.session_factory,
+        item_id="one",
+        owner_id="legacy-owner",
+        title="Old",
+        vector=[1.0, 0.0],
+    )
+    with context.session_factory() as session:
+        item = session.get(Item, "one")
+        old = embedding_text(item.title, item.description, item.tags)
+    assert client.patch("/api/v1/items/one", json={"title": "New"}).status_code == 200
+    embed_item("one", old, context)
+    with context.session_factory() as session:
+        item = session.get(Item, "one")
+        vector = session.get(ItemEmbedding, "one")
+        assert vector.text_hash == text_hash(embedding_text("New", item.description, item.tags))
+        vector.model = "retired"
+        session.commit()
+    response = client.get("/api/v1/intelligence/search", params={"mode": "semantic", "q": "rag"})
+    assert response.json()["items"] == []

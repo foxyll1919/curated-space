@@ -7,7 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from sqlalchemy.orm import Session
 
 from app.services.embeddings import EmbeddingProvider
-from app.services.retrieval import SearchResult, hybrid_search, keyword_search, semantic_search
+from app.services.retrieval import SearchResult, hybrid_search, keyword_search, search_by_meaning
 
 
 class AgentState(TypedDict, total=False):
@@ -20,6 +20,20 @@ class AgentState(TypedDict, total=False):
     tool_trace: list[str]
     results: list[SearchResult]
     answer: str
+
+
+def _retrieve(
+    session: Session, provider: EmbeddingProvider, owner_id: str, query: str, route: str
+) -> list[SearchResult]:
+    if route == "keyword":
+        return keyword_search(session, owner_id=owner_id, query=query, limit=8)
+    semantic = search_by_meaning(session, provider, owner_id, query, 8)
+    if route == "semantic" and semantic is not None:
+        return semantic
+    keyword = keyword_search(session, owner_id=owner_id, query=query, limit=8)
+    if semantic is None and not keyword:
+        raise RuntimeError("Embedding service unavailable")
+    return hybrid_search(keyword, semantic or [], 8)
 
 
 def run_agent(
@@ -54,26 +68,7 @@ def run_agent(
     def retrieval(state: AgentState) -> AgentState:
         route = state["route"]
         query = state.get("search_query", state["question"])
-        if route == "keyword":
-            found = keyword_search(session, owner_id=owner_id, query=query, limit=8)
-        else:
-            vector = provider.embed_text(query)
-            semantic = semantic_search(
-                session,
-                owner_id=owner_id,
-                query_vector=vector,
-                limit=8,
-            )
-            if route == "semantic":
-                found = semantic
-            else:
-                keyword = keyword_search(
-                    session,
-                    owner_id=owner_id,
-                    query=query,
-                    limit=8,
-                )
-                found = hybrid_search(keyword, semantic, 8)
+        found = _retrieve(session, provider, owner_id, query, route)
 
         return {**state, "results": found}
 
@@ -149,21 +144,7 @@ def run_agent_stream(
     tool_trace = [f"{route}_search"]
     yield "tool_trace", {"tools": tool_trace}
 
-    # Retrieval
-    if route == "keyword":
-        results = keyword_search(session, owner_id=owner_id, query=search_query, limit=8)
-    else:
-        vector = provider.embed_text(search_query)
-        semantic_results = semantic_search(
-            session, owner_id=owner_id, query_vector=vector, limit=8,
-        )
-        if route == "semantic":
-            results = semantic_results
-        else:
-            keyword_results = keyword_search(
-                session, owner_id=owner_id, query=search_query, limit=8,
-            )
-            results = hybrid_search(keyword_results, semantic_results, 8)
+    results = _retrieve(session, provider, owner_id, search_query, route)
 
     if not results:
         yield "answer_chunk", {"chunk": "I could not find enough information in your screenshot library."}

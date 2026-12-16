@@ -14,7 +14,7 @@ from sqlalchemy import select
 from app.api.deps import OwnerDep, SessionDep, get_embedding_provider
 from app.db.models import Item, ItemEmbedding
 from app.services.embeddings import EmbeddingProvider, embedding_text, text_hash
-from app.services.retrieval import hybrid_search, keyword_search, semantic_search
+from app.services.retrieval import hybrid_search, keyword_search, search_by_meaning
 from app.services.agent import run_agent, run_agent_stream
 
 logger = logging.getLogger(__name__)
@@ -105,7 +105,8 @@ def search(
             items=[_source(result) for result in keyword],
             mode=mode,
         )
-    if not provider.is_configured:
+    semantic = search_by_meaning(session, provider, owner_id, q, limit)
+    if semantic is None:
         if mode == "semantic":
             return SearchResponse(query=q, items=[], mode=mode)
         return SearchResponse(
@@ -113,14 +114,6 @@ def search(
             items=[_source(result) for result in keyword],
             mode="keyword-fallback",
         )
-
-    query_vector = provider.embed_text(q)
-    semantic = semantic_search(
-        session,
-        owner_id=owner_id,
-        query_vector=query_vector,
-        limit=limit,
-    )
     if mode == "semantic":
         return SearchResponse(
             query=q,
@@ -157,14 +150,10 @@ def ask(
             search_query = body.question
 
         keyword = keyword_search(session, owner_id=owner_id, query=search_query, limit=8)
-        query_vector = provider.embed_text(search_query)
-        semantic = semantic_search(
-            session,
-            owner_id=owner_id,
-            query_vector=query_vector,
-            limit=8,
-        )
-        results = hybrid_search(keyword, semantic, 8)
+        semantic = search_by_meaning(session, provider, owner_id, search_query, 8)
+        if semantic is None and not keyword:
+            raise RuntimeError("Embedding service unavailable")
+        results = hybrid_search(keyword, semantic or [], 8)
         if not results:
             return AskResponse(
                 answer="I could not find enough information in your screenshot library.",

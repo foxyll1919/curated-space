@@ -63,7 +63,7 @@ def process_item(item_id: str, context: PipelineContext) -> None:
             update(Item)
             .where(
                 Item.id == item_id,
-                Item.status.in_(("pending", "failed", "deferred")),
+                Item.status.in_(("pending", "failed")),
             )
             .values(status="processing", error_code=None, updated_at=datetime.now(UTC))
             .returning(Item.id)
@@ -229,18 +229,17 @@ def _complete(
         item.analyzed_at = started
         _apply_classification(item, metadata, context)
         session.commit()
-        _embed_item(item_id, metadata, context)
+    embed_item(item_id, embedding_text(metadata.title, metadata.description, metadata.tags), context)
 
 
-def _embed_item(
+def embed_item(
     item_id: str,
-    metadata: ExtractedMetadata,
+    text: str,
     context: PipelineContext,
 ) -> None:
     provider = context.embedding_provider
     if provider is None or not provider.is_configured:
         return
-    text = embedding_text(metadata.title, metadata.description, metadata.tags)
     if not text:
         return
     try:
@@ -250,6 +249,11 @@ def _embed_item(
         logger.debug("item_embedding_detail", exc_info=exc)
         return
     with context.session_factory() as session:
+        item = session.get(Item, item_id)
+        if item is None or item.status != "ready":
+            return
+        if embedding_text(item.title, item.description, item.tags) != text:
+            return  # An edit landed while the provider was working.
         existing = session.get(ItemEmbedding, item_id)
         if existing is None:
             existing = ItemEmbedding(item_id=item_id)
@@ -310,11 +314,13 @@ def create_item(
     byte_size: int,
     owner_id: str | None,
     session: Session,
+    deferred_reason: str | None,
 ) -> Item:
     item = Item(
         id=id,
         owner_id=owner_id,
-        status="pending",
+        status="deferred" if deferred_reason else "pending",
+        error_code=deferred_reason,
         image_key=image_key,
         content_sha256=content_sha256,
         mime=mime,

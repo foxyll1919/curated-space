@@ -52,6 +52,10 @@ class RateLimitError(AppError):
     status_code = 429
     message = "Too many requests. Please try again later."
 
+    def __init__(self, retry_after: int) -> None:
+        super().__init__()
+        self.retry_after = retry_after
+
 
 class ConflictError(AppError):
     code = "conflict"

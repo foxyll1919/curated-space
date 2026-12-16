@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from typing import Annotated
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from fastapi import (
     APIRouter,
@@ -16,16 +16,18 @@ from fastapi import (
     status,
 )
 from fastapi.responses import Response
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import OwnerDep, SessionDep, get_job_runner, get_pipeline_context, get_storage
 from app.core.errors import ConflictError, NotFoundError, PayloadTooLargeError
-from app.db.models import Item
+from app.db.models import Item, ItemEmbedding
+from app.services.embeddings import embedding_text
 from app.schemas.items import AcceptedItem, ItemListResponse, ItemPatch, ItemResponse
 from app.services.image_firewall import read_bounded, sanitize_image
 from app.services.jobs import JobRunner
-from app.services.pipeline import PipelineContext, create_item, list_items, remove_item
+from app.services.pipeline import PipelineContext, create_item, embed_item, list_items, remove_item
 from app.services.rate_limit import enforce_rate_limit
 from app.services.storage import Storage
 
@@ -53,10 +55,11 @@ def upload_item(
     pipeline_context: Annotated[PipelineContext, Depends(get_pipeline_context)],
     job_runner: Annotated[JobRunner, Depends(get_job_runner)],
     skip_analysis: Annotated[bool, Form()] = False,
+    upload_id: Annotated[UUID | None, Form()] = None,
 ) -> AcceptedItem:
     """Validate, store and analyze a screenshot in one call.
 
-    Persist the sanitized image and pending row before scheduling the job.
+    Commit the analysis choice before any job can see this item.
     """
     # Starlette records the individual multipart part size while parsing it.
     # Use that hint to fail before copying it into our own buffer; the bounded
@@ -66,33 +69,52 @@ def upload_item(
     enforce_rate_limit(request, "upload")
     data = read_bounded(file.file, pipeline_context.settings.max_upload_bytes)
     sanitized = sanitize_image(data, pipeline_context.settings)
-    analyze = pipeline_context.settings.analysis_enabled and not skip_analysis
+    deferred_reason = None
+    if skip_analysis:
+        deferred_reason = "analysis_skipped"
+    elif not pipeline_context.settings.analysis_enabled:
+        deferred_reason = "analysis_disabled"
 
+    # Retries of the same logical upload share a primary key. Deliberate
+    # re-saves have fresh upload IDs, even if the pixels are identical.
     item_id = str(uuid4())
-    image_key = storage.put(item_id, sanitized.stored_bytes)
-    item = create_item(
-        id=item_id,
-        image_key=image_key,
-        content_sha256=sanitized.content_sha256,
-        mime=sanitized.mime,
-        width=sanitized.width,
-        height=sanitized.height,
-        byte_size=sanitized.byte_size,
-        owner_id=owner_id,
-        session=session,
-    )
+    if upload_id is not None:
+        identity = f"{owner_id}:{upload_id}:{skip_analysis}:{sanitized.content_sha256}"
+        item_id = str(uuid5(NAMESPACE_URL, identity))
+        existing = _owned_item(session, item_id, owner_id)
+        if existing is not None:
+            return AcceptedItem(id=existing.id, status=existing.status)
+
+    # Concurrent retries must never write or delete the winner's blob.
+    image_key = storage.put(str(uuid4()) if upload_id else item_id, sanitized.stored_bytes)
+    try:
+        item = create_item(
+            id=item_id,
+            image_key=image_key,
+            content_sha256=sanitized.content_sha256,
+            mime=sanitized.mime,
+            width=sanitized.width,
+            height=sanitized.height,
+            byte_size=sanitized.byte_size,
+            owner_id=owner_id,
+            session=session,
+            deferred_reason=deferred_reason,
+        )
+    except IntegrityError:
+        session.rollback()
+        storage.delete(image_key)
+        existing = _owned_item(session, item_id, owner_id)
+        if upload_id is None or existing is None:
+            raise
+        return AcceptedItem(id=existing.id, status=existing.status)
 
     logger.info(
         "item_created",
         extra={"item_id": item_id, "stage": "upload", "duration_ms": 0},
     )
-    if analyze:
+    if deferred_reason is None:
         job_runner.enqueue(background_tasks, item.id, pipeline_context)
-        return AcceptedItem(id=item.id, status="pending")
-    item.status = "deferred"
-    item.error_code = "analysis_skipped" if skip_analysis else "analysis_disabled"
-    session.commit()
-    return AcceptedItem(id=item.id, status="deferred")
+    return AcceptedItem(id=item.id, status=item.status)
 
 
 @router.get("/{item_id}", response_model=ItemResponse)
@@ -137,7 +159,12 @@ def get_item_image(
 
 @router.patch("/{item_id}", response_model=ItemResponse)
 def patch_item(
-    item_id: str, body: ItemPatch, session: SessionDep, owner_id: OwnerDep
+    item_id: str,
+    body: ItemPatch,
+    session: SessionDep,
+    owner_id: OwnerDep,
+    background_tasks: BackgroundTasks,
+    pipeline_context: Annotated[PipelineContext, Depends(get_pipeline_context)],
 ) -> ItemResponse:
     item = _owned_item(session, item_id, owner_id)
     if item is None:
@@ -145,6 +172,7 @@ def patch_item(
     if item.status in {"pending", "processing"}:
         raise ConflictError("The item cannot be corrected while analysis is running.")
 
+    previous_text = embedding_text(item.title, item.description, item.tags)
     if "title" in body.model_fields_set:
         item.title = body.title
     if "tags" in body.model_fields_set:
@@ -152,6 +180,11 @@ def patch_item(
     if "labels" in body.model_fields_set:
         item.labels = body.labels or {}
     item.user_corrected = True
+    current_text = embedding_text(item.title, item.description, item.tags)
+    if current_text != previous_text:
+        session.execute(delete(ItemEmbedding).where(ItemEmbedding.item_id == item_id))
+        if item.status == "ready" and current_text and pipeline_context.settings.analysis_enabled:
+            background_tasks.add_task(embed_item, item.id, current_text, pipeline_context)
     session.commit()
     return ItemResponse.from_model(item)
 

@@ -81,6 +81,7 @@ def test_upload_rate_limit_is_enforced_per_key_and_ip(migrated_settings, classif
         )
     assert first.status_code == 202
     assert second.status_code == 429
+    assert 1 <= int(second.headers["Retry-After"]) <= settings.rate_limit_window_seconds
     assert second.json()["error"]["code"] == "rate_limited"
 
 
@@ -139,3 +140,51 @@ def test_retention_purges_old_rows_and_blobs_but_keeps_recent_items(
     assert not storage._resolve(old_key).exists()
     assert storage._resolve(recent_key).exists()
     engine.dispose()
+
+
+def test_skip_is_committed_before_any_recovery_can_see_it(client, monkeypatch, extractor):
+    from app.api.routes import items
+    from app.services.jobs import recover_interrupted_items
+    from app.services.pipeline import process_item
+
+    create = items.create_item
+    observed = []
+
+    def inspect_first_commit(**kwargs):
+        item = create(**kwargs)
+        observed.extend(
+            recover_interrupted_items(client.app.state.session_factory, stuck_after_minutes=15)
+        )
+        return item
+
+    monkeypatch.setattr(items, "create_item", inspect_first_commit)
+    response = client.post(
+        "/api/v1/items",
+        data={"skip_analysis": "true"},
+        files={"file": ("shot.png", make_image(), "image/png")},
+    )
+    assert response.status_code == 202
+    assert observed == []
+    process_item(response.json()["id"], client.app.state.pipeline_context)
+    assert extractor.calls == []
+
+
+def test_retry_after_lost_response_reuses_item(client, extractor):
+    from uuid import uuid4
+
+    token = str(uuid4())
+
+    def save(upload_id):
+        result = client.post(
+            "/api/v1/items",
+            data={"upload_id": upload_id},
+            files={"file": ("shot.png", make_image(), "image/png")},
+        )
+        assert result.status_code == 202
+        return result.json()["id"]
+
+    first = save(token)
+    assert save(token) == first
+    assert len(extractor.calls) == 1
+    assert save(str(uuid4())) != first
+    assert len(client.get("/api/v1/items").json()["items"]) == 2

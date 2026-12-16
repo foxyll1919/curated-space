@@ -1,6 +1,8 @@
 import logging
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from starlette.concurrency import run_in_threadpool
 from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, Request
@@ -18,7 +20,7 @@ from app.api.routes.items import router as items_router
 from app.api.routes.usage import router as usage_router
 from app.api.routes.intelligence import router as intelligence_router
 from app.core.config import Settings, get_settings
-from app.core.errors import AppError
+from app.core.errors import AppError, RateLimitError
 from app.core.logging import configure_logging
 from app.core.middleware import RequestSecurityMiddleware
 from app.db.session import create_database_engine, create_session_factory
@@ -35,6 +37,7 @@ from app.services.jobs import (
     BackgroundJobRunner,
     purge_expired_items,
     recover_interrupted_items,
+    recover_recent_claims,
     retain_task,
 )
 from app.services.pipeline import PipelineContext
@@ -108,16 +111,21 @@ def create_app(
             logging.getLogger(__name__).info(
                 "expired_items_purged", extra={"stage": "retention", "item_count": expired}
             )
-        pending_ids = recover_interrupted_items(
+        startup = datetime.now(UTC)
+        pending_ids = await run_in_threadpool(
+            recover_interrupted_items,
             pipeline_context.session_factory,
             stuck_after_minutes=app_settings.stuck_job_timeout_minutes,
         )
         for item_id in pending_ids:
             task = asyncio.create_task(job_runner.run_recovered(item_id, pipeline_context))
             retain_task(task, recovery_tasks)
+        follow_up = asyncio.create_task(recover_recent_claims(job_runner, pipeline_context, startup))
         try:
             yield
         finally:
+            follow_up.cancel()
+            await asyncio.gather(follow_up, return_exceptions=True)
             if recovery_tasks:
                 await asyncio.gather(*tuple(recovery_tasks), return_exceptions=True)
             engine.dispose()
@@ -147,6 +155,7 @@ def create_app(
         # The session cookie is the app's credential, so a configured origin
         # list must be allowed to send it. Wildcards are rejected by settings.
         allow_credentials=bool(app_settings.allowed_origins),
+        expose_headers=["Retry-After"],
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-API-Key", "X-Request-ID"],
     )
@@ -167,6 +176,7 @@ def create_app(
         """One error envelope for the whole API. Detail goes to the log only."""
         return JSONResponse(
             status_code=exc.status_code,
+            headers={"Retry-After": str(exc.retry_after)} if isinstance(exc, RateLimitError) else None,
             content={
                 "error": {
                     "code": exc.code,

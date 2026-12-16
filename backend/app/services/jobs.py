@@ -9,7 +9,7 @@ from threading import BoundedSemaphore
 from typing import Protocol
 
 from fastapi import BackgroundTasks
-from sqlalchemy import inspect, select
+from sqlalchemy import inspect, select, update
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
@@ -48,12 +48,21 @@ class BackgroundJobRunner:
         with self._semaphore:
             try:
                 process_item(item_id, context)
-            except Exception as exc:  # noqa: BLE001 - background failures must not escape
+            except Exception:  # noqa: BLE001 - background failures must not escape
                 logger.error(
                     "background_job_crashed",
                     extra={"item_id": item_id, "stage": "job"},
                 )
-                logger.debug("background_job_crash_detail", exc_info=exc)
+                try:
+                    with context.session_factory() as session:
+                        session.execute(
+                            update(Item)
+                            .where(Item.id == item_id, Item.status == "processing")
+                            .values(status="failed", error_code="analysis_failed")
+                        )
+                        session.commit()
+                except Exception:
+                    logger.error("job_status_write_failed", extra={"item_id": item_id})
 
 
 def recover_interrupted_items(
@@ -65,22 +74,42 @@ def recover_interrupted_items(
         if not inspect(session.get_bind()).has_table("items"):
             # Keep liveness/readiness available before the first migration.
             return []
-        stale = list(
-            session.scalars(
-                select(Item).where(
-                    Item.status == "processing",
-                    Item.updated_at < cutoff,
-                )
-            )
+        session.execute(
+            update(Item)
+            .where(Item.status == "processing", Item.updated_at < cutoff)
+            .values(status="pending", error_code=None)
         )
-        for item in stale:
-            item.status = "pending"
-            item.error_code = None
-
-        session.flush()
         pending_ids = list(session.scalars(select(Item.id).where(Item.status == "pending")))
         session.commit()
     return pending_ids
+
+
+async def recover_recent_claims(
+    runner: JobRunner, context: PipelineContext, startup: datetime
+) -> None:
+    """Give pre-restart claims their full grace period, then check them once.
+
+    Never reset a claim made by this new process or resubmit its pending queue.
+    """
+    await asyncio.sleep(context.settings.stuck_job_timeout_minutes * 60)
+
+    def reset_claims() -> list[str]:
+        with context.session_factory() as session:
+            if not inspect(session.get_bind()).has_table("items"):
+                return []
+            ids = list(
+                session.scalars(
+                    update(Item)
+                    .where(Item.status == "processing", Item.updated_at < startup)
+                    .values(status="pending", error_code=None)
+                    .returning(Item.id)
+                )
+            )
+            session.commit()
+            return ids
+
+    for item_id in await run_in_threadpool(reset_claims):
+        await runner.run_recovered(item_id, context)
 
 
 def purge_expired_items(

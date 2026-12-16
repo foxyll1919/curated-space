@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -8,7 +9,7 @@ from sqlalchemy import select, text as sql_text
 from sqlalchemy.orm import Session
 
 from app.db.models import Item, ItemEmbedding
-from app.services.embeddings import cosine_similarity
+from app.services.embeddings import EmbeddingProvider, cosine_similarity, embedding_text, text_hash
 
 
 @dataclass(frozen=True)
@@ -146,11 +147,28 @@ def keyword_search(
 DEFAULT_MIN_SIMILARITY: float = 0.35
 
 
+def search_by_meaning(
+    session: Session, provider: EmbeddingProvider, owner_id: str, query: str, limit: int
+) -> list[SearchResult] | None:
+    """None means embeddings are unavailable. An empty list is a real search miss."""
+    if not provider.is_configured:
+        return None
+    try:
+        vector = provider.embed_text(query)
+    except Exception:
+        logging.getLogger(__name__).warning("query_embedding_failed")
+        return None
+    return semantic_search(
+        session, owner_id=owner_id, query_vector=vector, model=provider.model, limit=limit
+    )
+
+
 def semantic_search(
     session: Session,
     *,
     owner_id: str,
     query_vector: list[float],
+    model: str,
     limit: int,
     min_score: float | None = None,
 ) -> list[SearchResult]:
@@ -158,10 +176,13 @@ def semantic_search(
     rows = session.execute(
         select(Item, ItemEmbedding)
         .join(ItemEmbedding, ItemEmbedding.item_id == Item.id)
+        .where(ItemEmbedding.model == model)
         .where(Item.owner_id == owner_id, Item.status == "ready")
     ).all()
     ranked = []
     for item, embedding in rows:
+        if embedding.text_hash != text_hash(embedding_text(item.title, item.description, item.tags)):
+            continue
         vector = embedding.vector
         if isinstance(vector, list):
             score = cosine_similarity(query_vector, vector)

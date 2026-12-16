@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
@@ -81,3 +82,51 @@ def test_app_startup_requeues_stale_processing_item(migrated_settings, extractor
         item = session.get(Item, item_id)
     assert item.status == "ready"
     assert len(extractor.calls) == 1
+
+
+def test_follow_up_only_reclaims_pre_restart_work(client):
+    from app.services.jobs import recover_recent_claims
+
+    context = client.app.state.pipeline_context
+    # Avoid sleeping for the production grace period.
+    context.settings = context.settings.model_copy(update={"stuck_job_timeout_minutes": 0})
+    startup = datetime.now(UTC)
+    with context.session_factory() as session:
+        for name, delta in (("old", -1), ("active", 1)):
+            session.add(
+                Item(
+                    id=name,
+                    image_key=name,
+                    status="processing",
+                    updated_at=startup + timedelta(seconds=delta),
+                )
+            )
+        session.commit()
+    recovered = []
+
+    class Runner:
+        async def run_recovered(self, item_id, context):
+            recovered.append(item_id)
+
+    asyncio.run(recover_recent_claims(Runner(), context, startup))
+    assert recovered == ["old"]
+    with context.session_factory() as session:
+        assert session.get(Item, "active").status == "processing"
+
+
+def test_worker_crash_makes_item_retryable(client, monkeypatch):
+    from app.services import jobs
+
+    context = client.app.state.pipeline_context
+    with context.session_factory() as session:
+        session.add(Item(id="broken", image_key="broken", status="processing"))
+        session.commit()
+
+    def crash(*args):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(jobs, "process_item", crash)
+    asyncio.run(client.app.state.job_runner.run_recovered("broken", context))
+    with context.session_factory() as session:
+        item = session.get(Item, "broken")
+        assert (item.status, item.error_code) == ("failed", "analysis_failed")
