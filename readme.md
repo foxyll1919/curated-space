@@ -2,6 +2,16 @@
 
 Curated Space is a screenshot-first personal knowledge library. Its backend validates and stores screenshots, extracts concise metadata, and lets the owner search and manage saved items. This repository contains the backend and ML work, plus the web frontend in [`frontend/`](frontend/README.md). There is no share-sheet client yet.
 
+## Project highlights
+
+Curated Space turns a saved screenshot into a private, searchable library item.
+The implementation combines an image-safety boundary, asynchronous metadata
+extraction, cost-aware caching, local classification, and keyword/semantic
+retrieval. The [technical project showcase](PROJECT_SHOWCASE.md) explains the
+major engineering decisions, what is implemented, and how to describe the work
+on a resume or portfolio. For the external practical, see the
+[exam walkthrough](EXAM_GUIDE.md) for a short demo path and viva talking points.
+
 ## Running the frontend
 
 The frontend is a Vite app in `frontend/`. Start the backend on port 8000, then:
@@ -178,6 +188,7 @@ Settings can be supplied as environment variables or in `backend/.env`. Environm
 | `GEMINI_THINKING_LEVEL` | `minimal` | Gemini thinking setting |
 | `ANALYSIS_ENABLED` | `true` | Global analysis switch |
 | `ANALYSIS_CACHE_ENABLED` | `true` | Cache successful extraction by image and version identity |
+| `EMBEDDING_CACHE_ENTRIES` | 128 | In-process LRU of embedding vectors keyed by model and text; zero disables it |
 | `MAX_UPLOAD_BYTES` | 8 MiB | Maximum uploaded image part |
 | `MAX_REQUEST_BODY_BYTES` | 8 MiB + 64 KiB | Maximum complete HTTP request body |
 | `MAX_IMAGE_EDGE` | 8000 pixels | Maximum decoded width or height |

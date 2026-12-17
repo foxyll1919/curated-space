@@ -1,5 +1,6 @@
 import type { components } from './api-types'
 import { ApiError, toApiError, toTransportError } from './errors'
+import { readAnswer } from './answerStream'
 
 export type ItemResponse = components['schemas']['ItemResponse']
 
@@ -136,13 +137,6 @@ export function buildItemSearchParams(query: ItemQuery): URLSearchParams {
   return params
 }
 
-export type StreamEvent =
-  | { type: 'tool_trace'; tools: string[] }
-  | { type: 'answer_chunk'; chunk: string }
-  | { type: 'sources'; sources: AskSource[]; insufficient_evidence: boolean }
-  | { type: 'error'; message: string }
-  | { type: 'done' }
-
 export const api = {
   health: () => request<Health>('/health'),
 
@@ -160,87 +154,26 @@ export const api = {
       body: JSON.stringify({ question, history }),
     }),
 
-  /**
-   * Stream an answer via SSE. Returns an AbortController so callers can cancel
-   * the in-flight request, and calls `onEvent` for each server-sent event.
-   */
-  askStream: (
+  async askStream(
     question: string,
     history: Array<{ role: 'user' | 'assistant'; content: string }>,
-    onEvent: (event: StreamEvent) => void,
-  ): AbortController => {
-    const controller = new AbortController()
+    signal: AbortSignal,
+    onText: (answer: string) => void,
+  ): Promise<AskResponse> {
+    const response = await fetch(`${BASE}/intelligence/agent/stream`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify({ question, history }),
+      signal,
+    }).catch((cause) => { throw toTransportError(cause) })
 
-    ;(async () => {
-      let response: Response
-      try {
-        response = await fetch(`${BASE}/intelligence/agent/stream`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ question, history }),
-          signal: controller.signal,
-        })
-      } catch (cause) {
-        if (!controller.signal.aborted) {
-          onEvent({
-            type: 'error',
-            message:
-              cause instanceof DOMException && cause.name === 'AbortError'
-                ? 'The request was cancelled.'
-                : 'Could not reach the server.',
-          })
-        }
-        return
-      }
-
-      if (response.status === 401) {
-        window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
-      }
-      if (!response.ok || !response.body) {
-        onEvent({ type: 'error', message: 'The request could not be completed.' })
-        return
-      }
-
-      const reader = response.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-
-      try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          buffer += decoder.decode(value, { stream: true })
-
-          // Parse SSE frames: each is "event: <type>\ndata: <json>\n\n"
-          const frames = buffer.split('\n\n')
-          buffer = frames.pop() ?? ''
-
-          for (const frame of frames) {
-            if (!frame.trim()) continue
-            let eventType = ''
-            let eventData = ''
-            for (const line of frame.split('\n')) {
-              if (line.startsWith('event: ')) eventType = line.slice(7)
-              else if (line.startsWith('data: ')) eventData = line.slice(6)
-            }
-            if (!eventType || !eventData) continue
-            try {
-              const parsed = JSON.parse(eventData)
-              onEvent({ type: eventType, ...parsed } as StreamEvent)
-            } catch {
-              // Malformed JSON chunk — skip
-            }
-          }
-        }
-      } catch {
-        if (!controller.signal.aborted) {
-          onEvent({ type: 'error', message: 'The stream was interrupted.' })
-        }
-      }
-    })()
-
-    return controller
+    if (response.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+    if (!response.ok) throw await toApiError(response)
+    if (!response.body || !response.headers.get('Content-Type')?.includes('text/event-stream')) {
+      throw new Error('Ask received an unexpected response from the server.')
+    }
+    return readAnswer(response.body, onText)
   },
 
   searchIntelligence: (q: string, mode: 'keyword' | 'semantic' | 'hybrid' = 'hybrid') =>

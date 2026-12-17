@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "e1f4678d-f2ef-4038-b84b-539c53dc3e47",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "C:\\Users\\SUYASH\\Documents\\working projects\\curated-space-main\\.archify\\refined-diagrams-20261202-120000\\2-agent-workflow\\candidate.json",
+  "output": "C:\\Users\\SUYASH\\Documents\\working projects\\curated-space-main\\.archify\\refined-diagrams-20261202-120000\\2-agent-workflow\\agent-workflow.html",
+  "specification": {
+    "sha256": "2c67637fa7e4c2099b275305197d1a46bd8b6dfc9e5ff46fae0717ea1bd3a055",
+    "bytes": 5713
+  },
+  "artifact": {
+    "sha256": "fb508d62ea7df7289cfea86809dd15ddfd6b07c619c503f4e09ac31be6f38a72",
+    "bytes": 761205
+  }
+}

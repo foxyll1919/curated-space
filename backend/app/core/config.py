@@ -95,6 +95,11 @@ class Settings(BaseSettings):
     # Pixel-hash cache (brief section 7.5). A hit costs no provider call.
     analysis_cache_enabled: bool = True
 
+    # In-process LRU for embedding vectors, keyed on model and text hash. The
+    # same text always embeds identically, so a repeat query (or a re-index of
+    # unchanged metadata) costs no provider call. Zero disables the cache.
+    embedding_cache_entries: int = Field(default=128, ge=0)
+
     # Budget guard (brief section 7.8). Both 0 disables the corresponding
     # check; a blocked item is stored as `deferred`, never dropped.
     daily_cost_cap_usd: float = 1.00

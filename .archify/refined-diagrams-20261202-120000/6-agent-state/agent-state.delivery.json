@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "aa387e15-ec8e-43b9-b62a-e7c963aa4c08",
+  "status": "current",
+  "command": "deliver",
+  "type": "lifecycle",
+  "input": "C:\\Users\\SUYASH\\Documents\\working projects\\curated-space-main\\.archify\\refined-diagrams-20261202-120000\\6-agent-state\\candidate.json",
+  "output": "C:\\Users\\SUYASH\\Documents\\working projects\\curated-space-main\\.archify\\refined-diagrams-20261202-120000\\6-agent-state\\agent-state.html",
+  "specification": {
+    "sha256": "8b701092a82b74d309fc526db57617b51fbb4de3d7d8ac91c297271d01111998",
+    "bytes": 5455
+  },
+  "artifact": {
+    "sha256": "0149386189b022cc71c2cdba6200b121f7ea2c47f5dd6dcfe8c9e70adaf3f40a",
+    "bytes": 763495
+  }
+}

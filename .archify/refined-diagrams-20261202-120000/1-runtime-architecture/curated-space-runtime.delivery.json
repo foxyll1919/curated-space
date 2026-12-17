@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "0769bd29-3ea7-4048-8ff7-4b1f2f8cc231",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "C:\\Users\\SUYASH\\Documents\\working projects\\curated-space-main\\.archify\\refined-diagrams-20261202-120000\\1-runtime-architecture\\candidate.json",
+  "output": "C:\\Users\\SUYASH\\Documents\\working projects\\curated-space-main\\.archify\\refined-diagrams-20261202-120000\\1-runtime-architecture\\curated-space-runtime.html",
+  "specification": {
+    "sha256": "24c7b60b0fdc4090bebd42ef2797e099491a7204d6b80d68007ca8d4e69815bd",
+    "bytes": 7171
+  },
+  "artifact": {
+    "sha256": "0e20ab7d6e3a9835b88b6d4a8b5d1eb063fcb618c7fd649129527f3266c5cb55",
+    "bytes": 777289
+  }
+}

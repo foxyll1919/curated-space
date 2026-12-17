@@ -98,7 +98,7 @@ export function UploadSurface() {
         onDrop={onDrop}
         className={cn(
           'flex flex-col gap-3 rounded-none border border-dashed px-4 py-3',
-          'transition-colors duration-150 sm:flex-row sm:items-center sm:justify-between',
+          'transition-colors duration-150 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between',
           dragging ? 'border-ring bg-ring/6' : 'border-border bg-card/40',
         )}
       >
@@ -120,7 +120,7 @@ export function UploadSurface() {
           The privacy toggle is given its own labelled block and a sentence of
           explanation, because turning it on changes who can see the image.
         */}
-        <div className="flex shrink-0 items-start gap-2.5 border-t border-border pt-3 sm:border-t-0 sm:pt-0">
+        <div className="flex min-w-0 max-w-full items-start gap-2.5 border-t border-border pt-3 sm:border-t-0 sm:pt-0">
           <Switch
             id="skip-analysis"
             checked={skipAnalysis}

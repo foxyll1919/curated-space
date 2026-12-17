@@ -39,19 +39,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         Skip to content
       </a>
 
-      <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur-sm">
-        <div className="mx-auto flex h-14 w-full max-w-[1600px] items-center gap-1 px-3 sm:gap-4 sm:px-6 lg:px-8">
+      <header className="@container sticky top-0 z-20 border-b border-border bg-background">
+        <div className="mx-auto flex min-h-14 w-full max-w-[1600px] flex-wrap items-center gap-1 px-2 @min-[25rem]:gap-3 @min-[25rem]:px-4 @min-[48rem]:px-8">
           <NavLink
             to="/"
-            className="flex shrink-0 items-center gap-2.5 font-serif text-[17px] italic leading-none text-foreground"
+            className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-2.5 font-serif text-[17px] italic leading-none text-foreground"
           >
             <img
               src="/favicon.jpg"
               alt=""
               aria-hidden="true"
-              className="hidden size-5 min-[360px]:block rounded-full object-cover"
+              className="size-6 rounded-full object-cover @min-[21rem]:hidden @min-[24rem]:block @min-[24rem]:size-5"
             />
-            Curated Space
+            <span className="sr-only @min-[21rem]:not-sr-only">Curated Space</span>
           </NavLink>
 
           <nav aria-label="Main" className="flex items-center gap-1">
@@ -63,7 +63,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   to={entry.to}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'rounded-none px-2 py-1 text-sm transition-colors',
+                    'flex min-h-[44px] min-w-[44px] items-center justify-center px-1 text-sm transition-colors @min-[24rem]:px-2',
                     active
                       ? 'text-foreground underline decoration-orchid decoration-2 underline-offset-[6px]'
                       : 'text-muted-foreground hover:text-foreground',
@@ -75,7 +75,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             })}
           </nav>
 
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex items-center [&>button]:size-[44px]">
             <ThemeToggle />
             <AccountMenu />
           </div>

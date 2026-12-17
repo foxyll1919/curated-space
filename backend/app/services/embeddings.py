@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 import threading
+from collections import OrderedDict
 from typing import Iterator, Protocol
 
 from google import genai
@@ -59,6 +61,11 @@ class GeminiEmbeddingProvider:
         self._settings = settings
         self._client: genai.Client | None = None
         self._lock = threading.Lock()
+        # Query text repeats (a re-ask, a retried search, a re-index), and the
+        # same text always embeds to the same vector, so one provider call can
+        # serve every later occurrence until the entry is evicted.
+        self._embed_cache: OrderedDict[str, list[float]] = OrderedDict()
+        self._embed_cache_lock = threading.Lock()
 
     @property
     def model(self) -> str:
@@ -84,6 +91,11 @@ class GeminiEmbeddingProvider:
         return self._client
 
     def embed_text(self, text: str) -> list[float]:
+        cache_key = self._embed_cache_key(text)
+        if cache_key is not None:
+            cached = self._embed_cache_get(cache_key)
+            if cached is not None:
+                return cached
         response = self._get_client().models.embed_content(
             model=self.model,
             contents=text,
@@ -91,10 +103,35 @@ class GeminiEmbeddingProvider:
         embeddings = getattr(response, "embeddings", None)
         if not embeddings:
             raise RuntimeError("Embedding provider returned no vector.")
-        vector = getattr(embeddings[0], "values", None)
-        if not vector:
+        values = getattr(embeddings[0], "values", None)
+        if not values:
             raise RuntimeError("Embedding provider returned an empty vector.")
-        return [float(value) for value in vector]
+        vector = [float(value) for value in values]
+        if cache_key is not None:
+            self._embed_cache_put(cache_key, vector)
+        return vector
+
+    def _embed_cache_key(self, text: str) -> str | None:
+        if self._settings.embedding_cache_entries <= 0:
+            return None
+        # Hashed so a long item description does not sit in memory as a key.
+        return f"{self.model}:{text_hash(text)}"
+
+    def _embed_cache_get(self, key: str) -> list[float] | None:
+        with self._embed_cache_lock:
+            vector = self._embed_cache.get(key)
+            if vector is None:
+                return None
+            self._embed_cache.move_to_end(key)
+            return list(vector)
+
+    def _embed_cache_put(self, key: str, vector: list[float]) -> None:
+        limit = self._settings.embedding_cache_entries
+        with self._embed_cache_lock:
+            self._embed_cache[key] = list(vector)
+            self._embed_cache.move_to_end(key)
+            while len(self._embed_cache) > limit:
+                self._embed_cache.popitem(last=False)
 
     def answer(self, question: str, context: str, history: str = "") -> str:
         prompt = (
@@ -146,24 +183,15 @@ class GeminiEmbeddingProvider:
                 yield text
 
     def route(self, question: str) -> str:
-        prompt = (
-            "Choose the best retrieval strategy for this user question. "
-            "Reply with exactly one token: keyword, semantic, or hybrid.\n"
-            "Use keyword for a precise title/tag/short-term fact search.\n"
-            "Use semantic for conceptual or paraphrased requests.\n"
-            "Use hybrid for comparisons, broad summaries, or questions with multiple concepts.\n"
-            f"Question: {question}"
-        )
-        response = self._get_client().models.generate_content(
-            model=self._settings.gemini_answer_model,
-            contents=prompt,
-            config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=10),
-        )
-        route = (getattr(response, "text", "") or "").strip().lower()
-        return route if route in {"keyword", "semantic", "hybrid"} else "hybrid"
+        # A whole provider call to emit one of three words, on every turn, is
+        # the cheapest thing in the chat path to stop paying for.
+        return classify_route(question)
 
     def rewrite_query(self, question: str, history: str = "") -> str:
-        if not history.strip():
+        # Nothing to resolve without history, and a question that already
+        # carries its own subject rewrites to itself: skip the call unless the
+        # question actually depends on earlier turns.
+        if not history.strip() or not needs_query_rewrite(question):
             return question
         prompt = (
             "Given the conversation history and a follow-up question, rewrite the question "
@@ -184,6 +212,104 @@ class GeminiEmbeddingProvider:
             return rewritten if rewritten else question
         except Exception:
             return question
+
+
+_TOKEN_PATTERN = re.compile(r"[a-z0-9_\-]+")
+_SCREENSHOT_ID_PATTERN = re.compile(r"\b[0-9a-f]{8,}\b")
+
+# Words that make a question look like a follow-up needing the earlier turns to
+# be searchable on their own.
+_ANAPHORA_WORDS = frozenset(
+    {
+        "it",
+        "its",
+        "this",
+        "that",
+        "these",
+        "those",
+        "they",
+        "them",
+        "their",
+        "former",
+        "latter",
+        "previous",
+        "earlier",
+        "above",
+        "aforementioned",
+    }
+)
+_ANAPHORA_PHRASES = (
+    "second one",
+    "first one",
+    "third one",
+    "last one",
+    "next one",
+    "another one",
+    "the same",
+    "more about",
+    "what about",
+)
+
+# A question word means the query is asking something, not naming something.
+_INTERROGATIVE_WORDS = frozenset(
+    {
+        "what",
+        "which",
+        "who",
+        "when",
+        "where",
+        "why",
+        "how",
+        "compare",
+        "explain",
+        "summarize",
+        "summarise",
+        "difference",
+        "versus",
+        "vs",
+    }
+)
+
+
+def classify_route(question: str) -> str:
+    """Pick a retrieval strategy locally, with no provider call.
+
+    `hybrid` is the default because it runs both the lexical and the semantic
+    search, so it subsumes `semantic`; picking it always would already be
+    correct, just lazier. `keyword` is only worth choosing when the query looks
+    like a literal lookup, where lexical matching is strictly better and one
+    embedding call is saved: a quoted phrase, a screenshot id, or a very short
+    name-like query with no question word in it.
+    """
+    text = question.strip()
+    if not text:
+        return "hybrid"
+    lowered = text.lower()
+    if _SCREENSHOT_ID_PATTERN.search(lowered):
+        return "keyword"
+    if text[0] in "\"'":
+        return "keyword"
+    tokens = _TOKEN_PATTERN.findall(lowered)
+    if len(tokens) <= 3 and not _INTERROGATIVE_WORDS.intersection(tokens):
+        return "keyword"
+    return "hybrid"
+
+
+def needs_query_rewrite(question: str) -> bool:
+    """Whether a follow-up question depends on the conversation history.
+
+    Used to skip the rewrite call for questions that are already standalone
+    search queries, which is most of them once a conversation has started.
+    """
+    text = question.strip().lower()
+    if not text:
+        return False
+    tokens = _TOKEN_PATTERN.findall(text)
+    if len(tokens) <= 2:
+        return True
+    if _ANAPHORA_WORDS.intersection(tokens[:4]):
+        return True
+    return any(phrase in text for phrase in _ANAPHORA_PHRASES)
 
 
 def embedding_text(title: str | None, description: str | None, tags: list[str]) -> str:

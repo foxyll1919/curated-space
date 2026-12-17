@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "79d79888-c3c3-4b21-8f02-60f9f3bf9b84",
+  "status": "current",
+  "command": "deliver",
+  "type": "dataflow",
+  "input": "C:\\Users\\SUYASH\\Documents\\working projects\\curated-space-main\\.archify\\refined-diagrams-20261202-120000\\3-dfd-level-1\\candidate.json",
+  "output": "C:\\Users\\SUYASH\\Documents\\working projects\\curated-space-main\\.archify\\refined-diagrams-20261202-120000\\3-dfd-level-1\\dfd-level-1.html",
+  "specification": {
+    "sha256": "1ffb02d2112df9eef39e0be73b272aee404fb554511f740447db4c2f0d8f9674",
+    "bytes": 6536
+  },
+  "artifact": {
+    "sha256": "bf59272ebc89a32737aaa35c930361874b381f51fd1f007bb07d17cc4276ae1a",
+    "bytes": 763521
+  }
+}

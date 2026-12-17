@@ -89,6 +89,7 @@ export function LibraryPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
+      <h1 className="sr-only">Screenshot library</h1>
       <UploadSurface />
       {filtering && jobs.map(({ itemId, itemStatus }) =>
         itemId && (itemStatus === 'pending' || itemStatus === 'processing') &&

@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   ArrowUpIcon,
   MessageSquarePlusIcon,
-  SearchIcon,
+  HistoryIcon,
   SquareIcon,
   Trash2Icon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { api } from '@/lib/api'
-import type { StreamEvent } from '@/lib/api'
+import type { AskSource } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { useConversations } from '@/hooks/useConversations'
 import type { ChatMessage } from '@/hooks/useConversations'
@@ -26,11 +26,27 @@ const SUGGESTIONS = [
 // Lightweight inline markdown renderer
 // ---------------------------------------------------------------------------
 
-function MarkdownText({ text }: { text: string }) {
-  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g)
+function MarkdownText({ text, sources }: { text: string; sources: AskSource[] }) {
+  const parts = text.split(/(\[(?:screenshot\s+)?[\w-]+\]|\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g)
   return (
     <span>
       {parts.map((part, i) => {
+        if (part.startsWith('[')) {
+          const id = part.slice(1, -1).replace(/^screenshot\s+/, '')
+          const index = sources.findIndex((source) => source.id === id)
+          if (index >= 0) {
+            return (
+              <Link
+                key={i}
+                to={`/item/${encodeURIComponent(id)}`}
+                className="font-medium underline underline-offset-2"
+                aria-label={`Source ${index + 1}, ${sources[index]?.title || 'Untitled screenshot'}`}
+              >
+                [{index + 1}]
+              </Link>
+            )
+          }
+        }
         if (part.startsWith('**') && part.endsWith('**'))
           return (
             <strong key={i} className="font-semibold">
@@ -55,10 +71,10 @@ function MarkdownText({ text }: { text: string }) {
   )
 }
 
-function AnswerBlock({ text }: { text: string }) {
+function AnswerBlock({ text, sources }: { text: string; sources: AskSource[] }) {
   const lines = text.split('\n')
   return (
-    <div className="space-y-2 text-sm leading-7 text-foreground">
+    <div className="max-w-[74ch] space-y-2 text-[15px] leading-7 text-foreground">
       {lines.map((line, i) => {
         const trimmed = line.trim()
         if (!trimmed) return <div key={i} className="h-2" />
@@ -67,7 +83,7 @@ function AnswerBlock({ text }: { text: string }) {
           return (
             <div key={i} className="flex gap-2 pl-2">
               <span className="mt-[11px] size-1 shrink-0 rounded-full bg-muted-foreground" />
-              <MarkdownText text={bullet[1]!} />
+              <MarkdownText text={bullet[1]!} sources={sources} />
             </div>
           )
         }
@@ -78,13 +94,13 @@ function AnswerBlock({ text }: { text: string }) {
               <span className="mt-0.5 shrink-0 text-xs font-medium text-muted-foreground">
                 {numbered[1]}.
               </span>
-              <MarkdownText text={numbered[2]!} />
+              <MarkdownText text={numbered[2]!} sources={sources} />
             </div>
           )
         }
         return (
           <p key={i}>
-            <MarkdownText text={trimmed} />
+            <MarkdownText text={trimmed} sources={sources} />
           </p>
         )
       })}
@@ -92,426 +108,336 @@ function AnswerBlock({ text }: { text: string }) {
   )
 }
 
-function StreamingCursor() {
-  return <span className="ml-0.5 inline-block h-4 w-[2px] animate-pulse bg-foreground" />
-}
-
-// ---------------------------------------------------------------------------
-// Source card with image error fallback
-// ---------------------------------------------------------------------------
-
-function SourceCard({
-  source,
-}: {
-  source: { id: string; title: string | null; description: string | null }
-}) {
+function SourceCard({ source, number }: { source: AskSource; number: number }) {
   const [imgError, setImgError] = useState(false)
   return (
-    <a
-      href={`/item/${source.id}`}
-      className="block border border-border p-3 transition-colors hover:border-foreground"
+    <Link
+      to={`/item/${encodeURIComponent(source.id)}`}
+      className="group flex min-w-0 items-center gap-3 border-t border-border py-3 hover:bg-muted"
     >
-      <div className="mb-2 aspect-video overflow-hidden bg-muted">
-        {imgError ? (
-          <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-            No preview
-          </div>
-        ) : (
-          <img
-            src={api.imageUrl(source.id)}
-            alt=""
-            className="h-full w-full object-contain"
-            loading="lazy"
-            onError={() => setImgError(true)}
-          />
+      {!imgError && (
+        <img
+          src={api.imageUrl(source.id)}
+          alt=""
+          className="h-14 w-20 shrink-0 bg-muted object-contain"
+          loading="lazy"
+          onError={() => setImgError(true)}
+        />
+      )}
+      <div className="min-w-0">
+        <p className="line-clamp-2 text-sm font-medium group-hover:underline">
+          [{number}] {source.title || 'Untitled screenshot'}
+        </p>
+        {source.description && (
+          <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{source.description}</p>
         )}
       </div>
-      <p className="line-clamp-2 text-sm text-foreground">
-        {source.title || 'Untitled screenshot'}
-      </p>
-      {source.description ? (
-        <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{source.description}</p>
-      ) : null}
-    </a>
+    </Link>
   )
 }
 
-// ---------------------------------------------------------------------------
-// Message bubble
-// ---------------------------------------------------------------------------
-
-function MessageBubble({ message, isLatest }: { message: ChatMessage; isLatest: boolean }) {
-  const answerText = message.streaming
-    ? (message.streamedAnswer ?? '')
-    : (message.response?.answer ?? '')
-  const sources = message.response?.sources ?? []
-  const toolTrace = message.response?.tool_trace ?? []
-  const isInsufficient = message.response?.insufficient_evidence ?? false
-
-  return (
-    <article className="border-t border-border pt-5">
-      <p className="mb-4 text-sm font-medium text-foreground">{message.question}</p>
-
-      {/* Loading dots before first chunk arrives */}
-      {message.streaming && !answerText && !message.error ? (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <span className="flex gap-1">
-            <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:0ms]" />
-            <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:150ms]" />
-            <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:300ms]" />
-          </span>
-          Searching your library…
-        </div>
-      ) : null}
-
-      {message.error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Could not answer</AlertTitle>
-          <AlertDescription>{message.error}</AlertDescription>
-        </Alert>
-      ) : null}
-
-      {answerText ? (
-        <div className="space-y-5">
-          {toolTrace.length ? (
-            <p className="text-xs text-muted-foreground">
-              Tools used: {toolTrace.join(', ')}
-            </p>
-          ) : null}
-
-          {isInsufficient && !message.streaming ? (
-            <div className="rounded border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-              The answer may be incomplete — not enough matching screenshots were found.
-            </div>
-          ) : null}
-
-          <div>
-            <AnswerBlock text={answerText} />
-            {message.streaming && isLatest ? <StreamingCursor /> : null}
-          </div>
-
-          {!message.streaming && sources.length ? (
-            <div>
-              <p className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                Sources
-              </p>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {sources.map((source) => (
-                  <SourceCard key={source.id} source={source} />
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-    </article>
-  )
+type Pending = {
+  conversationId: string
+  messageId: string
+  controller: AbortController
 }
 
-// ---------------------------------------------------------------------------
-// Page component
-// ---------------------------------------------------------------------------
+const MAX_QUESTION = 1000
 
 export function AskPage() {
   const { account } = useAuth()
   const {
-    conversations,
-    activeConversation,
-    activeId,
-    startNewConversation,
-    selectConversation,
-    deleteConversation,
-    clearAllConversations,
-    addMessage,
-    updateMessage,
+    conversations, activeConversation, activeId, startNewConversation, selectConversation,
+    deleteConversation, clearAllConversations, addMessage, updateMessage,
   } = useConversations(account?.id)
 
   const [question, setQuestion] = useState('')
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [partial, setPartial] = useState('')
   const [busy, setBusy] = useState(false)
-  const abortRef = useRef<AbortController | null>(null)
-  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const pending = useRef<Pending | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
-
-  // Refs for accumulating streamed text — avoids stale closures in the SSE
-  // callback since React state updates are batched.
-  const streamedTextRef = useRef('')
-  const streamMetaRef = useRef({ convId: '', msgId: '', toolTrace: [] as string[] })
-
+  const latestRef = useRef<HTMLElement>(null)
   const messages = activeConversation?.messages ?? []
-  const messagesLen = messages.length
-  const lastMessage = messages[messagesLen - 1] as ChatMessage | undefined
-  const lastStreamedAnswer = lastMessage?.streamedAnswer
 
-  // Auto-scroll when the message list grows or the latest streamed answer changes.
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messagesLen, lastStreamedAnswer])
-
-  const handleAbort = useCallback(() => {
-    abortRef.current?.abort()
-    abortRef.current = null
+  useEffect(() => () => {
+    pending.current?.controller.abort()
+    pending.current = null
   }, [])
 
-  // Keep a stable ref to the current messages so the submit callback does not
-  // need `messages` as a dependency (which changes on every render).
-  const messagesRef = useRef(messages)
+  // Keep the start of a long answer in view. Never yank the reader back
+  // down the page each time a new token arrives.
   useEffect(() => {
-    messagesRef.current = messages
-  })
+    latestRef.current?.scrollIntoView({ block: 'start' })
+  }, [activeId, messages.length])
 
-  const submit = useCallback(() => {
-    const trimmed = question.trim()
-    if (!trimmed || busy) return
+  function stop() {
+    const request = pending.current
+    if (!request) return
+    pending.current = null
+    request.controller.abort()
+    updateMessage(request.conversationId, request.messageId, { error: 'You stopped this answer.' })
+    setBusy(false)
+    setPartial('')
+  }
 
-    setQuestion('')
-    setBusy(true)
-    streamedTextRef.current = ''
+  function openConversation(id: string | null) {
+    if (id !== activeId || !id) {
+      stop()
+      setQuestion('')
+      if (id) selectConversation(id)
+      else startNewConversation()
+    }
+    setHistoryOpen(false)
+    inputRef.current?.focus({ preventScroll: true })
+  }
 
-    // Build conversation history from prior completed messages.
-    const currentMessages = messagesRef.current
-    const history = currentMessages
-      .filter((m) => m.response && !m.streaming)
+  async function submit(retry?: ChatMessage) {
+    const trimmed = (retry?.question ?? question).trim()
+    if (!trimmed || trimmed.length > MAX_QUESTION || pending.current) return
+
+    const prior = retry ? messages.slice(0, messages.indexOf(retry)) : messages
+    const history = prior
+      .filter((m) => m.response)
       .slice(-6)
       .flatMap((m) => [
-        { role: 'user' as const, content: m.question },
-        ...(m.response ? [{ role: 'assistant' as const, content: m.response.answer }] : []),
+        { role: 'user' as const, content: m.question.slice(0, MAX_QUESTION) },
+        { role: 'assistant' as const, content: Array.from(m.response!.answer).slice(0, 2000).join('') },
       ])
 
-    const { conversationId, messageId } = addMessage(trimmed)
-    streamMetaRef.current = { convId: conversationId, msgId: messageId, toolTrace: [] }
-
-    const controller = api.askStream(trimmed, history.slice(-12), (event: StreamEvent) => {
-      const { convId, msgId } = streamMetaRef.current
-
-      switch (event.type) {
-        case 'tool_trace':
-          streamMetaRef.current.toolTrace = event.tools
-          break
-
-        case 'answer_chunk':
-          streamedTextRef.current += event.chunk
-          updateMessage(convId, msgId, {
-            streaming: true,
-            streamedAnswer: streamedTextRef.current,
-          })
-          break
-
-        case 'sources':
-          updateMessage(convId, msgId, {
-            streaming: false,
-            streamedAnswer: undefined,
-            response: {
-              answer: streamedTextRef.current,
-              sources: event.sources,
-              insufficient_evidence: event.insufficient_evidence,
-              tool_trace: streamMetaRef.current.toolTrace,
-            },
-          })
-          break
-
-        case 'error':
-          updateMessage(convId, msgId, {
-            streaming: false,
-            streamedAnswer: undefined,
-            error: event.message,
-          })
-          setBusy(false)
-          break
-
-        case 'done':
-          setBusy(false)
-          abortRef.current = null
-          inputRef.current?.focus()
-          break
-      }
-    })
-    abortRef.current = controller
-
-    controller.signal.addEventListener('abort', () => {
-      const { convId, msgId } = streamMetaRef.current
-      updateMessage(convId, msgId, {
-        streaming: false,
-        streamedAnswer: undefined,
-        error: 'The request was cancelled.',
+    const { conversationId, messageId } = addMessage(trimmed, retry?.id)
+    const controller = new AbortController()
+    const request = { conversationId, messageId, controller }
+    pending.current = request
+    if (!retry) setQuestion('')
+    setPartial('')
+    setBusy(true)
+    setHistoryOpen(false)
+    const timer = window.setTimeout(() => controller.abort(), 90_000)
+    try {
+      const response = await api.askStream(trimmed, history, controller.signal, (text) => {
+        if (pending.current === request) setPartial(text)
       })
-      setBusy(false)
-    })
-  }, [question, busy, addMessage, updateMessage])
+      if (pending.current === request) updateMessage(conversationId, messageId, { response })
+    } catch (cause) {
+      if (pending.current !== request) return
+      const error = controller.signal.aborted
+        ? 'The answer took too long. Try again in a moment.'
+        : cause instanceof Error ? cause.message : 'Could not reach the answer service.'
+      updateMessage(conversationId, messageId, { error })
+    } finally {
+      window.clearTimeout(timer)
+      if (pending.current === request) {
+        pending.current = null
+        setBusy(false)
+        setPartial('')
+      }
+    }
+  }
 
   return (
-    <div className="flex min-h-[calc(100dvh-3.5rem)] w-full">
-      {/* ---- Sidebar ---- */}
-      <aside className="hidden w-56 shrink-0 border-r border-border lg:block">
-        <div className="flex h-full flex-col">
-          <div className="flex items-center justify-between border-b border-border px-3 py-2">
-            <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-              Conversations
-            </span>
+    <div className="mx-auto flex w-full max-w-[1600px] flex-col lg:flex-row">
+      <aside className="shrink-0 border-border lg:sticky lg:top-14 lg:h-[calc(100dvh-3.5rem)] lg:w-64 lg:border-r">
+        <div className="flex flex-wrap items-center justify-between border-b border-border px-3 py-1.5">
+          <span className="hidden text-sm font-medium lg:block">Conversations</span>
+          <Button
+            variant="ghost"
+            className="h-11 lg:hidden"
+            aria-controls="ask-history"
+            aria-expanded={historyOpen}
+            onClick={() => setHistoryOpen(!historyOpen)}
+          >
+            <HistoryIcon /> History
+          </Button>
+          <Button variant="ghost" className="h-11" onClick={() => openConversation(null)}>
+            <MessageSquarePlusIcon /> New chat
+          </Button>
+        </div>
+
+        <div id="ask-history" className={cn(
+          'max-h-[45dvh] overflow-y-auto border-b border-border lg:block lg:max-h-[calc(100%-3.6rem)] lg:border-none',
+          !historyOpen && 'hidden',
+        )}>
+          <nav aria-label="Conversations">
+            {conversations.length === 0 && (
+              <p className="p-4 text-sm text-muted-foreground">No conversations yet</p>
+            )}
+            {conversations.map((conv) => (
+              <div key={conv.id} className={cn(
+                'flex items-center border-b border-border hover:bg-muted',
+                conv.id === activeId && 'bg-muted',
+              )}>
+                <button
+                  onClick={() => openConversation(conv.id)}
+                  aria-current={conv.id === activeId ? 'true' : undefined}
+                  className="min-h-11 min-w-0 flex-1 truncate px-3 text-left text-sm text-muted-foreground aria-[current=true]:font-semibold aria-[current=true]:text-foreground focus-visible:-outline-offset-2"
+                  title={conv.title}
+                >
+                  {conv.title}
+                </button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-11 text-muted-foreground hover:text-status-failed"
+                  aria-label={`Delete conversation ${conv.title}`}
+                  onClick={() => {
+                    if (!window.confirm('Delete this conversation from this browser?')) return
+                    if (conv.id === activeId) {
+                      stop()
+                      setQuestion('')
+                    }
+                    deleteConversation(conv.id)
+                  }}
+                >
+                  <Trash2Icon />
+                </Button>
+              </div>
+            ))}
+          </nav>
+          {conversations.length > 0 && (
             <Button
               variant="ghost"
-              size="icon"
-              className="size-7"
-              onClick={startNewConversation}
-              title="New conversation"
-              aria-label="New conversation"
+              className="h-11 w-full text-muted-foreground"
+              onClick={() => {
+                if (!window.confirm('Delete all conversations from this browser?')) return
+                stop()
+                clearAllConversations()
+                setQuestion('')
+                setHistoryOpen(false)
+              }}
             >
-              <MessageSquarePlusIcon className="size-3.5" />
+              Clear history
             </Button>
-          </div>
-
-          <nav className="flex-1 overflow-y-auto">
-            {conversations.length === 0 ? (
-              <p className="p-3 text-xs text-muted-foreground">No conversations yet</p>
-            ) : (
-              conversations.map((conv) => (
-                <button
-                  key={conv.id}
-                  onClick={() => selectConversation(conv.id)}
-                  className={cn(
-                    'group flex w-full items-center gap-1.5 border-b border-border/50 px-3 py-2.5 text-left text-sm transition-colors',
-                    conv.id === activeId
-                      ? 'bg-muted/50 text-foreground'
-                      : 'text-muted-foreground hover:bg-muted/30 hover:text-foreground',
-                  )}
-                >
-                  <span className="flex-1 truncate">{conv.title}</span>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      deleteConversation(conv.id)
-                    }}
-                    className="hidden shrink-0 rounded p-0.5 text-muted-foreground hover:text-destructive group-hover:block"
-                    title="Delete conversation"
-                  >
-                    <Trash2Icon className="size-3" />
-                  </button>
-                </button>
-              ))
-            )}
-          </nav>
-
-          {conversations.length > 0 ? (
-            <div className="border-t border-border p-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="w-full text-xs text-muted-foreground"
-                onClick={clearAllConversations}
-              >
-                Clear all
-              </Button>
-            </div>
-          ) : null}
+          )}
         </div>
       </aside>
 
-      {/* ---- Main chat area ---- */}
-      <div
-        className="mx-auto flex flex-1 flex-col px-4 py-8 sm:px-6"
-        style={{ maxWidth: '56rem' }}
-      >
-        <header className="mb-8 flex items-center justify-between">
-          <div>
-            <p className="text-sm text-muted-foreground">Your screenshot library</p>
-            <h1 className="font-serif text-3xl italic text-balance text-foreground">Ask</h1>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="lg:hidden"
-            onClick={startNewConversation}
-          >
-            <MessageSquarePlusIcon className="mr-1 size-3.5" />
-            New
-          </Button>
-        </header>
-
-        <div className="flex flex-1 flex-col gap-8">
-          {messages.length === 0 ? (
-            <div className="border-y border-border py-10">
-              <SearchIcon className="mb-4 size-5 text-muted-foreground" />
-              <p className="max-w-xl font-serif text-xl italic text-balance text-foreground">
-                Ask about ideas, references and resources you have saved.
+      <div className="mx-auto flex min-h-[calc(100dvh-7.25rem)] w-full min-w-0 max-w-3xl flex-1 flex-col px-4 pt-6 sm:px-6 lg:min-h-[calc(100dvh-3.625rem)] lg:pt-9">
+        <h1 className="mb-5 font-serif text-3xl italic text-balance sm:text-4xl">Ask your library</h1>
+        <div className="flex flex-1 flex-col gap-7 pb-6">
+          {!messages.length && (
+            <div className="border-t border-border pt-5">
+              <p className="max-w-prose text-sm leading-6 text-muted-foreground">
+                Ask a question about your analyzed screenshots. Open a source to see the original.
               </p>
-              <p className="mt-2 max-w-xl text-sm text-pretty text-muted-foreground">
-                Answers use your retrieved screenshots and include citations to the originals.
-              </p>
-              <div className="mt-6 flex flex-wrap gap-2">
-                {SUGGESTIONS.map((s) => (
+              <div className="mt-6 border-b border-border">
+                {SUGGESTIONS.map((suggestion) => (
                   <button
-                    key={s}
+                    key={suggestion}
                     onClick={() => {
-                      setQuestion(s)
+                      setQuestion(suggestion)
                       inputRef.current?.focus()
                     }}
-                    className="rounded-full border border-border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-foreground hover:text-foreground"
+                    className="flex min-h-12 w-full items-center justify-between gap-4 border-t border-border py-3 text-left text-sm hover:bg-muted"
                   >
-                    {s}
+                    {suggestion}
+                    <ArrowUpIcon className="size-4 shrink-0 rotate-45 text-muted-foreground" />
                   </button>
                 ))}
               </div>
             </div>
-          ) : null}
+          )}
 
-          {messages.map((message, i) => (
-            <MessageBubble
-              key={message.id}
-              message={message}
-              isLatest={i === messages.length - 1}
-            />
-          ))}
-
-          <div ref={messagesEndRef} />
+          {messages.map((message, index) => {
+            const streaming = !message.error && !message.response
+            const text = streaming ? partial : message.response?.answer
+            const sources = message.response?.sources ?? []
+            return (
+              <article
+                key={message.id}
+                ref={index === messages.length - 1 ? latestRef : null}
+                className="scroll-mt-16 space-y-4 border-t border-border pt-5 [overflow-wrap:anywhere]"
+              >
+                <h2 className="whitespace-pre-wrap font-semibold">{message.question}</h2>
+                {streaming && !text && (
+                  <p role="status" className="text-sm text-muted-foreground">Searching your library…</p>
+                )}
+                {message.error && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <p role="alert" className="text-sm text-status-failed">{message.error}</p>
+                    <Button
+                      variant="outline"
+                      className="h-11"
+                      disabled={busy}
+                      onClick={() => {
+                        if (message.question.length > MAX_QUESTION) {
+                          setQuestion(message.question)
+                          inputRef.current?.focus()
+                        } else void submit(message)
+                      }}
+                    >
+                      {message.question.length > MAX_QUESTION ? 'Edit question' : 'Try again'}
+                    </Button>
+                  </div>
+                )}
+                {text && <AnswerBlock text={text} sources={sources} />}
+                {sources.length > 0 && (
+                  <section>
+                    <h3 className="mb-2 text-sm font-medium">Sources</h3>
+                    <div className="grid gap-x-5 sm:grid-cols-2">
+                      {sources.map((source, i) => (
+                        <SourceCard key={source.id} source={source} number={i + 1} />
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </article>
+            )
+          })}
         </div>
-
-        {/* ---- Input ---- */}
+        <span role="status" className="sr-only">
+          {busy && partial ? 'Writing answer…' : messages.at(-1)?.response ? 'Answer ready.' : ''}
+        </span>
         <form
-          className="sticky bottom-0 flex items-end gap-2 border-t border-border bg-background py-4"
+          className="sticky bottom-0 border-t border-border bg-background pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           onSubmit={(event) => {
             event.preventDefault()
-            submit()
+            void submit()
           }}
         >
-          <div className="relative flex-1">
+          <div className="flex items-end gap-2">
+            <label htmlFor="ask-input" className="sr-only">Ask about your screenshots</label>
             <Textarea
+              id="ask-input"
               ref={inputRef}
               value={question}
               onChange={(event) => setQuestion(event.target.value)}
               placeholder="Ask about your screenshots…"
-              className="min-h-14 resize-none pr-20"
+              className="max-h-[30dvh] min-h-12 min-w-0 flex-1 resize-none border-muted-foreground py-2.5"
+              aria-describedby="ask-hint"
+              aria-invalid={question.trim().length > MAX_QUESTION}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey) {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault()
-                  submit()
+                  void submit()
                 }
               }}
             />
-            <span className="pointer-events-none absolute bottom-2 right-3 text-[10px] text-muted-foreground/50">
-              ↵ Send · ⇧↵ Newline
-            </span>
+            {busy ? (
+              <Button key="stop" type="button" size="icon" className="size-12" variant="outline" onClick={stop} aria-label="Stop generating">
+                <SquareIcon />
+              </Button>
+            ) : (
+              <Button
+                key="send"
+                type="submit"
+                size="icon"
+                className="size-12"
+                disabled={!question.trim() || question.trim().length > MAX_QUESTION}
+                aria-label="Ask"
+              >
+                <ArrowUpIcon />
+              </Button>
+            )}
           </div>
-          {busy ? (
-            <Button
-              type="button"
-              size="icon"
-              variant="outline"
-              onClick={handleAbort}
-              aria-label="Stop"
-              title="Stop generating"
-            >
-              <SquareIcon className="size-3.5" />
-            </Button>
-          ) : (
-            <Button
-              type="submit"
-              size="icon"
-              disabled={!question.trim()}
-              aria-label="Ask"
-              title="Send (Enter)"
-            >
-              <ArrowUpIcon />
-            </Button>
-          )}
+          <p id="ask-hint" className="mt-2 flex flex-wrap justify-between gap-x-2 text-xs text-muted-foreground">
+            {question.trim().length > MAX_QUESTION ? (
+              <span role="alert" className="text-status-failed">Shorten your question to 1,000 characters.</span>
+            ) : (
+              <span className="hidden sm:inline">Enter to send · Shift + Enter for a new line</span>
+            )}
+            <span className="ml-auto tabular-nums">{question.trim().length} / 1,000</span>
+          </p>
         </form>
       </div>
     </div>

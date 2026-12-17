@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Curated Space — System Architecture</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d28;
+    --surface-hover: #242736;
+    --border: #2a2d3a;
+    --text: #e4e4e7;
+    --text-muted: #9ca3af;
+    --accent-blue: #3b82f6;
+    --accent-emerald: #10b981;
+    --accent-amber: #f59e0b;
+    --accent-rose: #f43f5e;
+    --accent-purple: #a855f7;
+    --accent-cyan: #06b6d4;
+    --glow-blue: rgba(59, 130, 246, 0.15);
+    --glow-emerald: rgba(16, 185, 129, 0.15);
+    --glow-amber: rgba(245, 158, 11, 0.12);
+    --glow-rose: rgba(244, 63, 94, 0.12);
+    --glow-purple: rgba(168, 85, 247, 0.12);
+    --glow-cyan: rgba(6, 182, 212, 0.12);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+  .canvas {
+    position: relative;
+    width: 1360px;
+    min-height: 780px;
+    margin: 40px auto;
+    padding: 20px;
+  }
+  h1.title {
+    text-align: center;
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--text);
+    margin-bottom: 6px;
+  }
+  p.subtitle {
+    text-align: center;
+    font-size: 13px;
+    color: var(--text-muted);
+    margin-bottom: 36px;
+  }
+  svg.connections {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+    z-index: 1;
+  }
+  svg.connections line, svg.connections path {
+    stroke-width: 1.5;
+    fill: none;
+  }
+  svg.connections .flow-main { stroke: var(--accent-blue); opacity: 0.7; }
+  svg.connections .flow-data { stroke: var(--accent-emerald); opacity: 0.6; stroke-dasharray: 6 3; }
+  svg.connections .flow-security { stroke: var(--accent-rose); opacity: 0.6; }
+  svg.connections .flow-ai { stroke: var(--accent-amber); opacity: 0.7; stroke-dasharray: 8 4; }
+  svg.connections .flow-store { stroke: var(--accent-purple); opacity: 0.5; stroke-dasharray: 4 4; }
+  svg.connections text {
+    font-family: 'Inter', system-ui, sans-serif;
+    font-size: 10px;
+    fill: var(--text-muted);
+    text-anchor: middle;
+  }
+  svg.connections .arrow { fill: var(--accent-blue); opacity: 0.7; }
+
+  .node {
+    position: absolute;
+    z-index: 2;
+    border-radius: 12px;
+    padding: 14px 18px;
+    cursor: default;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .node:hover {
+    transform: translateY(-2px);
+    z-index: 10;
+  }
+  .node .icon {
+    width: 28px; height: 28px;
+    border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 14px;
+    margin-bottom: 8px;
+  }
+  .node .label {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+  }
+  .node .sublabel {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    margin-top: 2px;
+    white-space: nowrap;
+  }
+  .node .tag {
+    display: inline-block;
+    font-size: 9px;
+    font-weight: 500;
+    padding: 2px 7px;
+    border-radius: 4px;
+    margin-top: 6px;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+
+  /* Node variants */
+  .node.frontend {
+    border-color: rgba(59, 130, 246, 0.3);
+    box-shadow: 0 0 20px var(--glow-blue), inset 0 1px 0 rgba(59, 130, 246, 0.1);
+  }
+  .node.frontend:hover { box-shadow: 0 0 30px var(--glow-blue), 0 8px 24px rgba(0,0,0,0.3); }
+  .node.frontend .icon { background: rgba(59, 130, 246, 0.15); color: var(--accent-blue); }
+  .node.frontend .tag { background: rgba(59, 130, 246, 0.12); color: var(--accent-blue); }
+
+  .node.backend {
+    border-color: rgba(16, 185, 129, 0.3);
+    box-shadow: 0 0 20px var(--glow-emerald), inset 0 1px 0 rgba(16, 185, 129, 0.1);
+  }
+  .node.backend:hover { box-shadow: 0 0 30px var(--glow-emerald), 0 8px 24px rgba(0,0,0,0.3); }
+  .node.backend .icon { background: rgba(16, 185, 129, 0.15); color: var(--accent-emerald); }
+  .node.backend .tag { background: rgba(16, 185, 129, 0.12); color: var(--accent-emerald); }
+
+  .node.security {
+    border-color: rgba(244, 63, 94, 0.3);
+    box-shadow: 0 0 20px var(--glow-rose), inset 0 1px 0 rgba(244, 63, 94, 0.1);
+  }
+  .node.security:hover { box-shadow: 0 0 30px var(--glow-rose), 0 8px 24px rgba(0,0,0,0.3); }
+  .node.security .icon { background: rgba(244, 63, 94, 0.15); color: var(--accent-rose); }
+  .node.security .tag { background: rgba(244, 63, 94, 0.12); color: var(--accent-rose); }
+
+  .node.external {
+    border-color: rgba(245, 158, 11, 0.3);
+    box-shadow: 0 0 20px var(--glow-amber), inset 0 1px 0 rgba(245, 158, 11, 0.1);
+  }
+  .node.external:hover { box-shadow: 0 0 30px var(--glow-amber), 0 8px 24px rgba(0,0,0,0.3); }
+  .node.external .icon { background: rgba(245, 158, 11, 0.15); color: var(--accent-amber); }
+  .node.external .tag { background: rgba(245, 158, 11, 0.12); color: var(--accent-amber); }
+
+  .node.database {
+    border-color: rgba(168, 85, 247, 0.3);
+    box-shadow: 0 0 20px var(--glow-purple), inset 0 1px 0 rgba(168, 85, 247, 0.1);
+  }
+  .node.database:hover { box-shadow: 0 0 30px var(--glow-purple), 0 8px 24px rgba(0,0,0,0.3); }
+  .node.database .icon { background: rgba(168, 85, 247, 0.15); color: var(--accent-purple); }
+  .node.database .tag { background: rgba(168, 85, 247, 0.12); color: var(--accent-purple); }
+
+  /* Boundary */
+  .boundary {
+    position: absolute;
+    z-index: 0;
+    border: 1.5px dashed rgba(99, 102, 115, 0.35);
+    border-radius: 16px;
+    background: rgba(26, 29, 40, 0.3);
+  }
+  .boundary .boundary-label {
+    position: absolute;
+    top: -11px; left: 20px;
+    background: var(--bg);
+    padding: 0 10px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-muted);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  /* Legend */
+  .legend {
+    position: absolute;
+    bottom: 20px; left: 20px;
+    display: flex; gap: 20px;
+    z-index: 5;
+  }
+  .legend-item {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 10px; color: var(--text-muted);
+  }
+  .legend-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+  }
+
+  /* Cards */
+  .info-cards {
+    position: absolute;
+    bottom: 20px; right: 20px;
+    display: flex; flex-direction: column; gap: 10px;
+    z-index: 5;
+    max-width: 320px;
+  }
+  .info-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 16px;
+  }
+  .info-card h3 {
+    font-size: 11px;
+    font-weight: 600;
+    margin-bottom: 6px;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .info-card h3 .dot {
+    width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+  }
+  .info-card p {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    line-height: 1.5;
+  }
+
+  /* Grid background */
+  .canvas::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background-image:
+      radial-gradient(circle at 1px 1px, rgba(255,255,255,0.03) 1px, transparent 0);
+    background-size: 32px 32px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* Animated pulse on connections */
+  @keyframes pulse {
+    0%, 100% { opacity: 0.5; }
+    50% { opacity: 0.9; }
+  }
+</style>
+</head>
+<body>
+
+<div class="canvas" id="canvas">
+  <h1 class="title">Curated Space — Runtime Architecture</h1>
+  <p class="subtitle">Screenshot-first personal knowledge library · revision c139892</p>
+
+  <!-- Trust boundary -->
+  <div class="boundary" style="left:220px; top:100px; width:1000px; height:590px;">
+    <span class="boundary-label">🔒 Curated Space Backend + Managed Data Stores</span>
+  </div>
+
+  <!-- SVG Connections -->
+  <svg class="connections" viewBox="0 0 1360 780" preserveAspectRatio="xMidYMid meet">
+    <defs>
+      <marker id="arrowBlue" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L8,3 L0,6" fill="#3b82f6" opacity="0.7"/>
+      </marker>
+      <marker id="arrowGreen" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L8,3 L0,6" fill="#10b981" opacity="0.6"/>
+      </marker>
+      <marker id="arrowAmber" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L8,3 L0,6" fill="#f59e0b" opacity="0.7"/>
+      </marker>
+      <marker id="arrowRose" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L8,3 L0,6" fill="#f43f5e" opacity="0.6"/>
+      </marker>
+      <marker id="arrowPurple" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L8,3 L0,6" fill="#a855f7" opacity="0.5"/>
+      </marker>
+    </defs>
+
+    <!-- Browser → API: HTTPS -->
+    <line x1="175" y1="230" x2="280" y2="230" class="flow-main" marker-end="url(#arrowBlue)"/>
+    <text x="228" y="222">HTTPS</text>
+
+    <!-- API → Firewall: Sanitize -->
+    <line x1="370" y1="285" x2="370" y2="420" class="flow-security" marker-end="url(#arrowRose)"/>
+    <text x="400" y="360">sanitize</text>
+
+    <!-- API → Storage: Write image -->
+    <path d="M 420,260 C 480,260 480,420 530,420" class="flow-store" marker-end="url(#arrowPurple)"/>
+    <text x="490" y="335">write PNG</text>
+
+    <!-- API → Jobs: Schedule after 202 -->
+    <line x1="460" y1="230" x2="600" y2="230" class="flow-main" marker-end="url(#arrowBlue)"/>
+    <text x="530" y="222">schedule after 202</text>
+
+    <!-- API → DB: Create pending / verify session -->
+    <path d="M 420,200 C 460,170 870,140 900,180" class="flow-data" marker-end="url(#arrowGreen)"/>
+    <text x="660" y="155">create pending item + verify session</text>
+
+    <!-- API → Ask Agent: Ask question -->
+    <path d="M 400,285 C 400,380 560,520 600,520" class="flow-main" marker-end="url(#arrowBlue)"/>
+    <text x="470" y="440">ask question</text>
+
+    <!-- Jobs → Pipeline: Analyze -->
+    <line x1="750" y1="230" x2="850" y2="230" class="flow-main" marker-end="url(#arrowBlue)"/>
+    <text x="800" y="222">analyze</text>
+
+    <!-- Pipeline → Gemini: Send model input -->
+    <path d="M 990,200 C 1020,160 1060,145 1100,145" class="flow-ai" marker-end="url(#arrowAmber)"/>
+    <text x="1050" y="165">model input</text>
+
+    <!-- Gemini → Pipeline: Validated metadata -->
+    <path d="M 1100,170 C 1060,180 1020,195 990,210" class="flow-ai" marker-end="url(#arrowAmber)"/>
+    <text x="1060" y="200">metadata</text>
+
+    <!-- Pipeline → Classifier: Labels -->
+    <line x1="990" y1="260" x2="1100" y2="310" class="flow-data" marker-end="url(#arrowGreen)"/>
+    <text x="1060" y="275">labels</text>
+
+    <!-- Pipeline → DB: Save result + usage -->
+    <line x1="940" y1="285" x2="940" y2="420" class="flow-main" marker-end="url(#arrowBlue)"/>
+    <text x="975" y="360">save result</text>
+
+    <!-- Pipeline → Storage: Read image -->
+    <path d="M 870,260 C 820,320 700,390 650,420" class="flow-store" marker-end="url(#arrowPurple)"/>
+    <text x="740" y="345">read image</text>
+
+    <!-- Ask → DB: Retrieval -->
+    <line x1="750" y1="520" x2="870" y2="470" class="flow-main" marker-end="url(#arrowBlue)"/>
+    <text x="815" y="505">retrieval</text>
+
+    <!-- Ask → Gemini: AI calls -->
+    <path d="M 730,490 C 750,440 1050,200 1100,160" class="flow-ai" marker-end="url(#arrowAmber)"/>
+    <text x="930" y="370">rewrite + route + answer</text>
+  </svg>
+
+  <!-- Nodes -->
+
+  <!-- Web Client -->
+  <div class="node frontend" style="left:30px; top:185px; width:155px;">
+    <div class="icon">🖥️</div>
+    <div class="label">Web Client</div>
+    <div class="sublabel">Session cookie · Browser</div>
+    <span class="tag">React + Vite</span>
+  </div>
+
+  <!-- FastAPI -->
+  <div class="node backend" style="left:280px; top:185px; width:180px;">
+    <div class="icon">⚡</div>
+    <div class="label">FastAPI Application</div>
+    <div class="sublabel">Session auth · /api/v1</div>
+    <span class="tag">Python 3.12</span>
+  </div>
+
+  <!-- Image Firewall -->
+  <div class="node security" style="left:280px; top:420px; width:175px;">
+    <div class="icon">🛡️</div>
+    <div class="label">Image Firewall</div>
+    <div class="sublabel">Bounded decode + sanitize</div>
+    <span class="tag">Pillow</span>
+  </div>
+
+  <!-- Supabase / Local Storage -->
+  <div class="node database" style="left:530px; top:400px; width:180px;">
+    <div class="icon">💾</div>
+    <div class="label">Supabase / Local Storage</div>
+    <div class="sublabel">Sanitized PNG objects</div>
+    <span class="tag">opaque keys</span>
+  </div>
+
+  <!-- Background Jobs -->
+  <div class="node backend" style="left:600px; top:185px; width:160px;">
+    <div class="icon">⏳</div>
+    <div class="label">Job Runner</div>
+    <div class="sublabel">In-process · bounded</div>
+    <span class="tag">async + semaphore</span>
+  </div>
+
+  <!-- Analysis Pipeline -->
+  <div class="node backend" style="left:850px; top:185px; width:175px;">
+    <div class="icon">🔬</div>
+    <div class="label">Analysis Pipeline</div>
+    <div class="sublabel">Cache → Extract → Classify</div>
+    <span class="tag">idempotent</span>
+  </div>
+
+  <!-- Ask Agent -->
+  <div class="node backend" style="left:600px; top:490px; width:170px;">
+    <div class="icon">🤖</div>
+    <div class="label">Ask Agent</div>
+    <div class="sublabel">Rewrite · Route · Retrieve · Answer</div>
+    <span class="tag">LangGraph</span>
+  </div>
+
+  <!-- Postgres / SQLite -->
+  <div class="node database" style="left:860px; top:420px; width:195px;">
+    <div class="icon">🗄️</div>
+    <div class="label">Postgres / SQLite</div>
+    <div class="sublabel">Accounts · Items · Cache · Vectors</div>
+    <span class="tag">Alembic managed</span>
+  </div>
+
+  <!-- Google Gemini API -->
+  <div class="node external" style="left:1100px; top:120px; width:185px;">
+    <div class="icon">✨</div>
+    <div class="label">Google Gemini API</div>
+    <div class="sublabel">Extract · Embed · Route · Answer</div>
+    <span class="tag">flash-lite</span>
+  </div>
+
+  <!-- Local Classifier -->
+  <div class="node backend" style="left:1100px; top:290px; width:170px;">
+    <div class="icon">🏷️</div>
+    <div class="label">Local Classifier</div>
+    <div class="sublabel">TF-IDF + LinearSVC</div>
+    <span class="tag">legacy-8 placeholder</span>
+  </div>
+
+  <!-- Legend -->
+  <div class="legend">
+    <div class="legend-item"><div class="legend-dot" style="background:var(--accent-blue)"></div> Main flow</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--accent-emerald)"></div> Data flow</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--accent-rose)"></div> Security</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--accent-amber)"></div> AI / Provider</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--accent-purple)"></div> Storage</div>
+  </div>
+
+  <!-- Info Cards -->
+  <div class="info-cards">
+    <div class="info-card">
+      <h3><span class="dot" style="background:var(--accent-blue)"></span>Primary Request Path</h3>
+      <p>Browser authenticates with session cookie, posts a screenshot. API sanitizes it, stores the image and pending row, returns 202. An in-process job runs the pipeline through Gemini extraction and optional classification.</p>
+    </div>
+    <div class="info-card">
+      <h3><span class="dot" style="background:var(--accent-rose)"></span>Trust Boundaries</h3>
+      <p>The browser is untrusted. Image firewall checks size and content before anything is stored. Gemini is external: the backend holds its key and validates every response back.</p>
+    </div>
+    <div class="info-card">
+      <h3><span class="dot" style="background:var(--accent-emerald)"></span>Persistence</h3>
+      <p>DATABASE_URL selects Postgres; without it, local SQLite. Supabase Storage when configured; otherwise local disk under opaque keys. The Ask agent routes retrieval and cites sources.</p>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// Add subtle animation to connections on hover
+document.querySelectorAll('.node').forEach(node => {
+  node.addEventListener('mouseenter', () => {
+    node.style.transform = 'translateY(-3px) scale(1.02)';
+  });
+  node.addEventListener('mouseleave', () => {
+    node.style.transform = '';
+  });
+});
+</script>
+
+</body>
+</html>

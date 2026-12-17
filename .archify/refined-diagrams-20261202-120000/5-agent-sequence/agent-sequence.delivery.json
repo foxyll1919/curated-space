@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "39d27d39-337a-4dfd-aa46-434c437f8cc5",
+  "status": "current",
+  "command": "deliver",
+  "type": "sequence",
+  "input": "C:\\Users\\SUYASH\\Documents\\working projects\\curated-space-main\\.archify\\refined-diagrams-20261202-120000\\5-agent-sequence\\candidate.json",
+  "output": "C:\\Users\\SUYASH\\Documents\\working projects\\curated-space-main\\.archify\\refined-diagrams-20261202-120000\\5-agent-sequence\\agent-sequence.html",
+  "specification": {
+    "sha256": "87ce17a841a404c6763d1091af1e1fe0ca5244fbb94154c392ecd87c7dc8d8f2",
+    "bytes": 5462
+  },
+  "artifact": {
+    "sha256": "41c0beb779fb3abef9a8e19c0bf2c160f540a168c7e86dc429d5626a7c4fb6c4",
+    "bytes": 763371
+  }
+}

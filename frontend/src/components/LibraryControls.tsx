@@ -116,49 +116,18 @@ function StatusFilter({
   value: ItemStatus | undefined
   onChange: (status: ItemStatus | undefined) => void
 }) {
-  const active = value ? FILTERABLE_STATUSES.find((entry) => entry.value === value) : undefined
-  const [open, setOpen] = useState(false)
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button variant="outline" className={cn('rounded-none', active && 'border-orchid')}>
-          {active ? active.label : 'Any status'}
-          <ChevronDownIcon data-icon="inline-end" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-56 p-0">
-        <Command>
-          <CommandList>
-            <CommandGroup>
-              <CommandItem
-                onSelect={() => { setOpen(false); onChange(undefined) }}
-                className="rounded-none"
-              >
-                <CheckIcon
-                  className={cn(!value && 'opacity-100', value && 'opacity-0')}
-                  aria-hidden="true"
-                />
-                Any status
-              </CommandItem>
-              {FILTERABLE_STATUSES.map((entry) => (
-                <CommandItem
-                  key={entry.value}
-                  value={entry.value}
-                  onSelect={() => { setOpen(false); onChange(entry.value) }}
-                  className="rounded-none"
-                >
-                  <CheckIcon
-                    className={cn(value === entry.value && 'opacity-100', value !== entry.value && 'opacity-0')}
-                    aria-hidden="true"
-                  />
-                  {entry.label}
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </CommandList>
-        </Command>
-      </PopoverContent>
-    </Popover>
+    <select
+      aria-label="Filter by status"
+      className="min-h-11 max-w-full border border-border bg-background px-2 text-sm"
+      value={value ?? ''}
+      onChange={(event) => onChange(FILTERABLE_STATUSES.find((entry) => entry.value === event.target.value)?.value)}
+    >
+      <option value="">Any status</option>
+      {FILTERABLE_STATUSES.map((entry) => (
+        <option key={entry.value} value={entry.value}>{entry.label}</option>
+      ))}
+    </select>
   )
 }
 
@@ -184,7 +153,7 @@ function LabelFilter({
           <ChevronDownIcon data-icon="inline-end" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-64 p-0">
+      <PopoverContent aria-label="Filter by label" align="start" className="w-64 max-w-[calc(100vw-1rem)] p-0">
         <Command>
           <CommandInput placeholder="Find a label…" className="rounded-none" />
           <CommandList>

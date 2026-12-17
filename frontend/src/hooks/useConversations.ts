@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import type { AskResponse } from '@/lib/api'
 
 export type ChatMessage = {
@@ -6,8 +6,6 @@ export type ChatMessage = {
   question: string
   response?: AskResponse
   error?: string
-  streaming?: boolean
-  streamedAnswer?: string
   createdAt: number
 }
 
@@ -40,9 +38,9 @@ function loadConversations(key: string): Conversation[] {
       .map((c) => ({
         ...c,
         messages: c.messages.map((m) =>
-          m.response || m.error
-            ? { ...m, streaming: false, streamedAnswer: undefined }
-            : { ...m, error: 'This question was interrupted. Ask again.', streaming: false },
+          m.response?.answer?.trim() || m.error
+            ? m
+            : { ...m, response: undefined, error: 'This question was interrupted.' },
         ),
       }))
       .sort((a, b) => b.updatedAt - a.updatedAt)
@@ -61,46 +59,22 @@ function saveConversations(key: string, list: Conversation[]): void {
 }
 
 export function useConversations(accountId?: string | null) {
-  const storageKey = useMemo(() => getStorageKey(accountId), [accountId])
+  // SignedInShell remounts this hook when the signed-in account changes.
+  const storageKey = getStorageKey(accountId)
 
   const [conversations, setConversations] = useState<Conversation[]>(() =>
     loadConversations(storageKey),
   )
 
-  const [activeId, setActiveId] = useState<string | null>(() => {
-    const initial = loadConversations(storageKey)
-    return initial[0]?.id ?? null
-  })
+  const [activeId, setActiveId] = useState<string | null>(conversations[0]?.id ?? null)
 
-  // Track the previous key to detect account changes.
-  const [syncedKey, setSyncedKey] = useState(storageKey)
-  if (syncedKey !== storageKey) {
-    setSyncedKey(storageKey)
-    const loaded = loadConversations(storageKey)
-    setConversations(loaded)
-    setActiveId(loaded[0]?.id ?? null)
-  }
-
-  // Persist to localStorage when conversations change — but skip transient
-  // streaming state so interrupted-message detection works on reload.
+  // Partial text lives only in the view. Save the question and final result
+  // without serializing every conversation for each streamed token.
   useEffect(() => {
-    const persistable = conversations.map((c) => ({
-      ...c,
-      messages: c.messages.map((m) => {
-        if (!m.streaming) return m
-        // A message still streaming hasn't finished — persist without
-        // streaming flags so it shows as interrupted on reload.
-        const { streaming: _s, streamedAnswer: _sa, ...rest } = m
-        return rest
-      }),
-    }))
-    saveConversations(storageKey, persistable)
+    saveConversations(storageKey, conversations)
   }, [conversations, storageKey])
 
-  const activeConversation = useMemo(
-    () => conversations.find((c) => c.id === activeId) ?? null,
-    [conversations, activeId],
-  )
+  const activeConversation = conversations.find((c) => c.id === activeId) ?? null
 
   const startNewConversation = useCallback(() => {
     setActiveId(null)
@@ -112,15 +86,10 @@ export function useConversations(accountId?: string | null) {
 
   const deleteConversation = useCallback(
     (id: string) => {
-      setConversations((current) => {
-        const next = current.filter((c) => c.id !== id)
-        if (activeId === id) {
-          setActiveId(next[0]?.id ?? null)
-        }
-        return next
-      })
+      setConversations((current) => current.filter((c) => c.id !== id))
+      if (activeId === id) setActiveId(conversations.find((c) => c.id !== id)?.id ?? null)
     },
-    [activeId],
+    [activeId, conversations],
   )
 
   const clearAllConversations = useCallback(() => {
@@ -128,76 +97,44 @@ export function useConversations(accountId?: string | null) {
     setActiveId(null)
   }, [])
 
-  /**
-   * Append a user message. If there is no active conversation, one is created.
-   * Returns the conversation id and message id so the caller can update the
-   * message later (e.g. with a streamed response).
-   *
-   * Fixed: the conversation id is computed deterministically *before* the state
-   * update and returned synchronously, avoiding the React batching race.
-   */
+  // React may defer or replay the updater. Its input and the stream must
+  // agree on both IDs before the update is queued.
   const addMessage = useCallback(
-    (question: string): { conversationId: string; messageId: string } => {
-      const trimmed = question.trim()
-      const messageId = uid()
-      const newMessage: ChatMessage = {
-        id: messageId,
-        question: trimmed,
-        createdAt: Date.now(),
-        streaming: true,
-      }
-
-      // Decide the target conversation id deterministically before setState.
-      let targetId = activeId
+    (question: string, retryId?: string) => {
+      const messageId = retryId ?? uid()
+      const conversationId = activeId ?? `conv_${messageId}`
+      const now = Date.now()
+      const message: ChatMessage = { id: messageId, question, createdAt: now }
 
       setConversations((current) => {
-        const existingIndex = current.findIndex((c) => c.id === activeId)
-        const existing = existingIndex >= 0 ? current[existingIndex] : undefined
-
-        if (existing) {
-          const updated: Conversation = {
-            ...existing,
-            updatedAt: Date.now(),
-            messages: [...existing.messages, newMessage],
-          }
-          const next = [...current]
-          next.splice(existingIndex, 1)
-          return [updated, ...next]
+        const existing = current.find((c) => c.id === conversationId)
+        const prior = existing?.messages ?? []
+        const conversation: Conversation = {
+          id: conversationId,
+          title: existing?.title ?? (question.length > 45 ? `${question.slice(0, 45)}…` : question),
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+          messages: retryId
+            ? prior.map((m) => (m.id === retryId ? message : m))
+            : [...prior, message],
         }
-
-        // Create new conversation — id was pre-computed above.
-        const title = trimmed.length > 45 ? `${trimmed.slice(0, 45)}…` : trimmed
-        const newConversation: Conversation = {
-          id: `conv_${uid()}`,
-          title: title || 'New Conversation',
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-          messages: [newMessage],
-        }
-        targetId = newConversation.id
-        return [newConversation, ...current]
+        return [conversation, ...current.filter((c) => c.id !== conversationId)]
       })
-
-      // Update activeId outside the conversations setter to avoid batching issues.
-      if (targetId !== activeId) {
-        // targetId is only reassigned when a new conversation is created above,
-        // and the new id is deterministic, so this is safe.
-        setActiveId(targetId)
-      }
-
-      return { conversationId: targetId ?? `conv_${messageId}`, messageId }
+      setActiveId(conversationId)
+      return { conversationId, messageId }
     },
     [activeId],
   )
 
   const updateMessage = useCallback(
     (convId: string, msgId: string, patch: Partial<ChatMessage>) => {
+      const updatedAt = Date.now()
       setConversations((current) =>
         current.map((c) => {
           if (c.id !== convId) return c
           return {
             ...c,
-            updatedAt: Date.now(),
+            updatedAt,
             messages: c.messages.map((m) => (m.id === msgId ? { ...m, ...patch } : m)),
           }
         }),
@@ -205,12 +142,6 @@ export function useConversations(accountId?: string | null) {
     },
     [],
   )
-
-  const renameConversation = useCallback((id: string, title: string) => {
-    setConversations((current) =>
-      current.map((c) => (c.id === id ? { ...c, title, updatedAt: Date.now() } : c)),
-    )
-  }, [])
 
   return {
     conversations,
@@ -222,6 +153,5 @@ export function useConversations(accountId?: string | null) {
     clearAllConversations,
     addMessage,
     updateMessage,
-    renameConversation,
   }
 }

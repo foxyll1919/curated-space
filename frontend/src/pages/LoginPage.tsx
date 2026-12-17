@@ -50,7 +50,10 @@ export function LoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(() => {
+    const code = searchParams.get('error')
+    return code ? GOOGLE_ERROR_MESSAGES[code] ?? 'Sign-in with Google failed. Try again.' : null
+  })
   const emailRef = useRef<HTMLInputElement>(null)
   const emailId = useId()
   const passwordId = useId()
@@ -59,14 +62,13 @@ export function LoginPage() {
   // Nobody has signed up yet, so create one; otherwise sign in.
   const isCreate = choice !== null ? choice === 'create' : status?.users === 0
 
-  // Pick up error messages from the Google OAuth callback redirect.
+  // Remove the OAuth callback code once the initial message is captured.
   useEffect(() => {
-    const googleError = searchParams.get('error')
-    if (googleError) {
-      setError(GOOGLE_ERROR_MESSAGES[googleError] ?? 'Sign-in with Google failed. Try again.')
-      setSearchParams({}, { replace: true })
-    }
-  }, [searchParams, setSearchParams])
+    if (!searchParams.has('error')) return
+    const next = new URLSearchParams(searchParams)
+    next.delete('error')
+    setSearchParams(next, { replace: true, state: location.state })
+  }, [searchParams, setSearchParams, location.state])
 
   useEffect(() => {
     if (error) emailRef.current?.focus()
